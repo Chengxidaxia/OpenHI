@@ -1,0 +1,283 @@
+# OpenHuman
+
+把「人工判断」包装成一个标准的模型服务商。
+
+对客户端来说，它就是一个跑在本机的推理服务：说 Ollama 的 `/api/*`、OpenAI 的 `/v1/*`、DeepSeek 的 `/chat/completions`，也认 Anthropic 的 `/v1/messages`。换 base_url 就能接，SDK 一行不改。
+
+差别只有一个：token 不是采样出来的，是值守台上的人写出来的。
+
+## 适用场景
+
+- AI 处理不了、必须人来判断的问题，需要一条**无缝切换**的通道（客户端只改 base_url）
+- 智能客服 / 工单 / 售后的**人工兜底**，但要保持下游系统对「模型」的调用方式不变
+- Wizard-of-Oz 原型验证：先用人跑通产品链路，接入方式与真实模型完全一致
+- 人工标注即服务：把人的回答以标准 API 的形态交付给标注流水线
+
+## 快速开始
+
+需要 Node.js 22.5 或以上（用到了内建的 `node:sqlite`），**无第三方依赖**，不用 `npm install`。
+
+```
+双击  启动服务.exe     ← 前台跑服务，Ctrl+C 停止
+双击  值守台.exe       ← 值守界面（服务没起会自己在后台拉起来）
+```
+
+两个 exe 是原生程序，用来替代原来的 `.bat`：自动找 node（同目录 `runtime\node.exe` → PATH → 注册表 → 常见安装路径），路径带空格或中文都不会出问题。
+
+启动后控制台会打印：
+
+```
+Ollama 客户端     http://127.0.0.1:11434
+OpenAI / DeepSeek http://127.0.0.1:11434/v1
+Anthropic         http://127.0.0.1:11434
+值守面板          http://127.0.0.1:11434/panel?t=<令牌>
+API Key           sk-oh-xxxx...
+```
+
+## 协议覆盖
+
+四个协议都按官方规范实现，不是只有 `/chat` 一个端点。
+
+### Ollama 原生（NDJSON）
+
+| 端点 | 覆盖内容 |
+|---|---|
+| `GET /` · `HEAD /` | `Ollama is running` |
+| `/api/version` | 版本号 |
+| `/api/tags` | 模型列表，含 `size` / `digest` / `details` |
+| `/api/ps` | 运行中模型，含 `expires_at` / `size_vram` / `context_length` |
+| `/api/show` | `license` / `modelfile` / `parameters` / `template` / `model_info` / `capabilities`；`verbose:true` 附带 `tensors` |
+| `/api/chat` | `stream` / `think` / `format` / `keep_alive` / `images` / `logprobs`+`top_logprobs` / `options.num_predict` / `tools`；返回 `done_reason` 与全套纳秒计时字段 |
+| `/api/generate` | `raw` / `suffix` / `system` / `template` / `options` / `think`；返回真实结构的 `context` token id 数组 |
+| `/api/embed` | 批量输入、`truncate`、`dimensions` |
+| `/api/embeddings` | 老式单条向量 |
+| `/api/pull` `/api/create` `/api/delete` `/api/copy` `/api/push` | 含 `stream:false` 的单对象返回；`create` 支持 `from` 继承已有模型 |
+| `/api/blobs/:digest` | 404（不存 blob） |
+
+### OpenAI `/v1/*`（SSE）
+
+- `/v1/chat/completions`：`n`、`logprobs` / `top_logprobs`、`stop`、`response_format`、`stream_options.include_usage`、`tools` / `tool_choice` / `parallel_tool_calls`、`max_completion_tokens`、`seed`、`user` / `metadata` / `store` / `service_tier`
+- `/v1/completions`：`echo`、`suffix`、`best_of`、`logprobs`
+- `/v1/responses`：`input`（字符串 / 消息数组 / function_call 项）、`instructions`、`tools`、`max_output_tokens`，流式事件 `response.created` → `output_text.delta` → `response.completed`
+- `/v1/moderations`、`/v1/embeddings`（`encoding_format:"base64"`、`dimensions`）
+- `/v1/models`、`/v1/models/{id}`
+- 每个响应都带 `x-request-id` 与 `x-ratelimit-*`
+
+### DeepSeek
+
+- `/chat/completions`（无 `/v1` 前缀）：`reasoning_content`、`prompt_cache_hit_tokens` / `prompt_cache_miss_tokens`、`completion_tokens_details.reasoning_tokens`
+- `/beta/completions`：FIM 补全（`prompt` + `suffix`），响应 id 以 `fim-` 开头
+- `/user/balance`：余额结构，接了密钥配额时反映剩余 token
+- `/models`
+
+### Anthropic `/v1/messages`（SSE）
+
+- 强制 `anthropic-version` 头与 `max_tokens`（缺失按官方规范报 400）
+- `system` 字符串或 block 数组、`tools` / `tool_choice`（auto / any / tool / disable_parallel_tool_use）、`thinking`（`type:enabled` + `budget_tokens`）、`stop_sequences`、`top_k`、`metadata.user_id`
+- 事件序列：`message_start` → `ping` → `content_block_start` → `delta`（`text_delta` / `thinking_delta` / `signature_delta` / `input_json_delta`）→ `content_block_stop` → `message_delta` → `message_stop`
+- `usage` 带 `cache_creation_input_tokens` / `cache_read_input_tokens` / `service_tier`
+- `/v1/messages/count_tokens`、`/v1/models`（`limit` / `after_id` 分页）、`/v1/models/{id}`
+
+未实现的端点（`/v1/audio/*`、`/v1/images/*`、`/v1/files*`、`/v1/batches*`、`/v1/fine_tuning*`、`/v1/assistants*`、`/v1/threads*`、`/v1/vector_stores*`）会返回明确的 `unsupported_endpoint`，而不是笼统 404。
+
+## 接入方式
+
+### Ollama
+
+```bash
+# Ollama 客户端本来就不发 key，宽松模式下直接可用
+curl http://127.0.0.1:11434/api/chat -d '{
+  "model": "deepseek-chat",
+  "messages": [{"role":"user","content":"帮我判断这个线上故障"}],
+  "stream": true
+}'
+
+OLLAMA_HOST=127.0.0.1:11434 ollama run deepseek-chat "..."
+```
+
+### OpenAI SDK
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:11434/v1", api_key="sk-oh-...")
+resp = client.chat.completions.create(
+    model="deepseek-chat",
+    messages=[{"role": "user", "content": "这段日志是什么问题"}],
+    stream=True,
+)
+```
+
+### DeepSeek 官方 SDK 形态
+
+```python
+client = OpenAI(base_url="http://127.0.0.1:11434", api_key="sk-oh-...")
+# deepseek-reasoner 会先用 reasoning_content 吐思维链，再吐正文
+```
+
+### Anthropic SDK
+
+```python
+import anthropic
+
+client = anthropic.Anthropic(base_url="http://127.0.0.1:11434", api_key="sk-oh-...")
+msg = client.messages.create(
+    model="deepseek-reasoner",
+    max_tokens=1024,
+    thinking={"type": "enabled", "budget_tokens": 2048},
+    messages=[{"role": "user", "content": "..."}],
+)
+```
+
+## API 密钥
+
+`设置 → API 密钥` 里管理，也可以直接调面板接口。每把密钥可单独设置：
+
+| 项 | 说明 |
+|---|---|
+| 模型白名单 | 只允许调这些模型，越界返回 404 `model_not_found` |
+| RPM | 每分钟请求上限，超了 429 + `retry-after` |
+| token 配额 | 累计消耗上限，用尽后 402 `insufficient_quota` |
+| 启用/禁用 | 禁用后立刻 403 |
+
+**两种鉴权模式**：
+
+- `optional`（默认）：没带 key 或 key 认不出时按匿名放行 —— 否则 Ollama 这类不发 key 的客户端根本连不上；已知但被禁用/过期/超配额的 key 仍然会被拒
+- `strict`：必须带一把有效密钥，错误体按协议格式返回（OpenAI 的 `error.type`、Anthropic 的 `type:error`、Ollama 的 `error` 字符串）
+
+接受的头部：`Authorization: Bearer`、`x-api-key`、`api-key`、`x-goog-api-key`、`?api_key=`。
+
+用量按请求结束时的实际 token 记到密钥上，面板里能看到次数与 token 累计。
+
+## 值守台
+
+左侧是待答队列。点一条，中间会显示完整的对话上下文、system 提示、工具清单和请求参数（含来源密钥）。
+
+**写回答 → 发送**。系统按模型该有的节奏把字吐出去：先等一段首 token 延迟，然后一小块一小块地流，句子结束会顿一下，停顿时长随标点变化。客户端看到的和真实推理服务没有区别。
+
+`Ctrl+Enter` 发送，`Ctrl+Shift+Enter` 发送并结束输出。
+
+### 三个输出通道
+
+| 通道 | 说明 |
+|---|---|
+| 正文 | 走 `content` / `delta.content` / `text_delta` |
+| 思考 | 走 `reasoning_content` / `thinking` / `thinking_delta`（Anthropic 侧只在 `thinking.type=enabled` 时出现） |
+| ＋工具 | 手工构造一次 tool call，参数是 JSON，会按各协议的格式分片流出 |
+
+### 结束与中断
+
+- **结束输出**：缓冲里剩的字会先吐完，然后正常收尾（`done:true` / `finish_reason:"stop"`）
+- **中断**：客户端立刻收到错误，连接断开，面板记一笔审计
+
+有工具调用时自动置 `finish_reason: "tool_calls"`（Anthropic 侧是 `stop_reason: "tool_use"`）。
+
+客户端传的 `stop` / `stop_sequences` 由会话层真实执行：命中就截断，跨分片的序列也不会漏（内部保留 `maxLen-1` 个字符的尾巴）。`max_tokens` / `num_predict` 到顶时 `finish_reason` 变 `length`。
+
+### 多人值守
+
+面板右上角是在线值守头像。两个人同时开着面板时，谁先动手谁接管，队列里会标出接管人，避免重复劳动。
+
+## 拟真参数
+
+`设置 → 拟真节奏`，改完即时生效：
+
+| 参数 | 默认 | 作用 |
+|---|---|---|
+| 基础输出速度 | 46 tok/s | 主流模型的中文吐字速度 |
+| 速度抖动 | 18 | 每次生成稍微快慢不一 |
+| 首 token 基础延迟 | 380 ms | 从**请求到达**开始算 |
+| 每 prompt token 增加 | 2.1 ms | 长上下文 prefill 更久 |
+| 句子停顿 | 150 ms | 句号/换行后的停顿基准 |
+
+首 token 延迟从请求到达那一刻开始计时，所以值守人十分钟后才接单，客户端看到的 TTFT 就是十分钟——如果在乎这个数字，就早点接。
+
+## 模型
+
+`设置 → 模型` 可以增删改。每个模型有：
+
+- `name`：客户端看到的名字（`deepseek-chat`、`llama3.1:8b`）
+- `context`：上下文长度，影响 `/api/show` 和面板里的占用比
+- `rate_mult`：输出速度倍率，小模型调快、大模型调慢
+- `caps`：`completion` / `tools` / `thinking` / `vision`，决定面板显示哪些通道
+- `persona`：给值守人看的人格说明，不发给客户端
+
+默认预置 6 个。客户端通过 `/api/tags` 或 `/v1/models` 看到的列表就是这里启用的模型。
+
+## 通知通道
+
+`设置 → 通知通道`，新请求可以推到 Telegram / QQ（OneBot v11，如 NapCat）/ 企业微信群。
+
+- **Telegram**：双向。`/a <短码> 文本` 追加正文，`/f <短码>` 结束，`/b <短码>` 绑定后直接发文本，`/q` 看队列
+- **OneBot**：双向。把事件上报指向 `http://<本机IP>:11434/im/onebot`（HTTP POST），回复方式同上
+- **企业微信**：只能推送（群机器人的固有限制），回复要回面板
+
+改完通道配置需要重启服务。
+
+## 配置
+
+`data/config.json`（首次启动自动生成，含面板令牌与默认密钥）：
+
+```jsonc
+{
+  "server": {
+    "port": 11434,          // 换成别的端口，Ollama 客户端要跟着改 OLLAMA_HOST
+    "authMode": "optional", // optional | strict
+    "anonRpm": 0,           // 匿名客户端每 IP 每分钟上限，0 不限
+    "apiKey": "sk-oh-...",  // 首次启动自动生成并写入
+    "maxInflight": 32       // 并发超限直接 429，和真实服务商一样
+  },
+  "panel": { "token": "..." },
+  "sim": { "...": "见上文" },
+  "queue": {
+    "requestTimeout": 600000,
+    "stallTimeout": 240000
+  },
+  "im": { "telegram": {}, "onebot": {}, "wecom": {} }
+}
+```
+
+环境变量可以覆盖：`OPENHUMAN_PORT`、`OPENHUMAN_HOST`、`OPENHUMAN_API_KEY`、`OPENHUMAN_PANEL_TOKEN`。
+
+## 目录
+
+```
+启动服务.exe            控制台启动器（找 node、转发 Ctrl+C）
+值守台.exe              无窗口启动器（必要时后台拉起服务，再用 Edge app 窗口开面板）
+server.js               入口与路由（协议分发 + 统一鉴权）
+src/
+  env.js                配置加载
+  auth.js               API Key：校验、限流、配额、记账
+  db.js                 SQLite（node:sqlite，WAL，含自动补列）
+  tokenizer.js          token 估算与流式切块
+  session.js            拟真引擎：首字延迟、速率、停顿、stop/max_tokens、结束
+  queue.js              队列、接管、超时、取消
+  protocols/
+    ollama.js           /api/* 全量端点
+    openai.js           /v1/* 与 DeepSeek 专有端点
+    anthropic.js        /v1/messages 事件序列
+  panel/api.js          面板 REST + SSE
+  im/index.js           通知通道
+public/panel/           值守台前端
+scripts/smoke.js        全协议自测
+tools/launcher.cpp      两个 exe 的源码
+data/                   config.json、openhuman.db、launcher.log、server.log（运行时生成）
+```
+
+## 自测
+
+服务跑着的时候：
+
+```
+node scripts/smoke.js <面板令牌>
+```
+
+11 组用例、60+ 项断言：元信息、Ollama 流式 / 非流式·context·stop、OpenAI 流式+工具、多候选 n=2+logprobs、Anthropic 头校验与 stop_sequences、`/v1/responses` 事件序列、DeepSeek 余额与 FIM、密钥严格/宽松模式与模型白名单、以及补齐后的各类元信息端点。每条用例都会真的建请求、模拟值守输入、校验客户端收到的字节。
+
+## 已知行为
+
+- **TTFT 偏大**：没有人接单时请求会一直挂着（这是排队）。真实原因写在面板里，别指望它自己变小。
+- **端口占用**：机器上已有 Ollama 在跑 11434 时启动会失败，改 `server.port` 或先停掉 Ollama。
+- **重启丢队列**：请求是内存里的会话，重启后未完成的请求全部断开。已完成的记录留在 SQLite 里。
+- **token 数是估算**：`prompt_tokens` / `completion_tokens` 用近似分词算的，量和真实服务商在同一量级，但不是精确值。
+- **`logprobs` 是构造的**：结构与区间合理，但不是真实采样概率。

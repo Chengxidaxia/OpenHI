@@ -1,0 +1,14 @@
+{
+  "name": "openhuman",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Human-in-the-loop model provider. Speaks Ollama /api, OpenAI /v1, DeepSeek and Anthropic /v1/messages protocols.",
+  "main": "server.js",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node --experimental-sqlite --no-warnings server.js",
+    "dev": "node --experimental-sqlite --no-warnings --watch server.js"
+  }
+}

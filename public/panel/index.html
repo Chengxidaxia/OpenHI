@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OpenHuman · 值守台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0e14'/%3E%3Ccircle cx='16' cy='13' r='4.5' fill='%2338bdf8'/%3E%3Cpath d='M8 24c0-4.4 3.6-7 8-7s8 2.6 8 7' stroke='%2338bdf8' stroke-width='2.4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css?__BUILD__">
+</head>
+<body>
+
+<div class="login-wrap" id="loginWrap" hidden>
+  <form class="login-card" id="loginForm" autocomplete="off">
+    <div class="brand-mark">
+      <svg viewBox="0 0 32 32" width="34" height="34"><rect width="32" height="32" rx="9" fill="#111722"/><circle cx="16" cy="12.5" r="4.2" fill="#38bdf8"/><path d="M8.5 24c0-4 3.4-6.4 7.5-6.4s7.5 2.4 7.5 6.4" stroke="#38bdf8" stroke-width="2.3" fill="none" stroke-linecap="round"/></svg>
+    </div>
+    <h1>OpenHuman 值守台</h1>
+    <p class="muted">输入访问令牌以接管队列</p>
+    <input type="password" id="tokenInput" placeholder="访问令牌" autocomplete="current-password">
+    <input type="text" id="nameInput" placeholder="你的名字（可选，用于协同标识）">
+    <button type="submit" class="btn primary wide">进入值守台</button>
+    <div class="login-err" id="loginErr"></div>
+    <p class="login-hint">令牌在服务启动时打印，也可在 <code>data/config.json</code> 的 <code>panel.token</code> 查看。</p>
+  </form>
+</div>
+
+<div id="app" hidden>
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="26" height="26"><rect width="32" height="32" rx="9" fill="#141b26"/><circle cx="16" cy="12.5" r="4.2" fill="#38bdf8"/><path d="M8.5 24c0-4 3.4-6.4 7.5-6.4s7.5 2.4 7.5 6.4" stroke="#38bdf8" stroke-width="2.3" fill="none" stroke-linecap="round"/></svg>
+      <div class="brand-text"><b>OpenHuman</b><span>值守台</span></div>
+    </div>
+
+    <div class="stats" id="stats">
+      <div class="stat"><i>今日请求</i><b id="stTotal">0</b></div>
+      <div class="stat"><i>队列</i><b id="stQueue">0</b></div>
+      <div class="stat"><i>首字延迟</i><b id="stTtft">—</b></div>
+      <div class="stat"><i>平均处理</i><b id="stHandle">—</b></div>
+      <div class="stat"><i>输出 token</i><b id="stOut">0</b></div>
+    </div>
+
+    <div class="top-right">
+      <span class="dot-live" id="liveDot"></span><span class="live-label" id="liveLabel">连接中</span>
+      <div class="ops" id="ops"></div>
+      <button class="icon-btn" id="themeBtn" title="切换浅色/深色">☀</button>
+      <button class="icon-btn" id="settingsBtn" title="拟真参数">⚙</button>
+      <button class="icon-btn" id="logoutBtn" title="退出">⏻</button>
+    </div>
+  </header>
+
+  <main>
+    <aside class="col queue-col">
+      <div class="col-head">
+        <span>待答队列</span>
+        <span class="pill" id="queueCount">0</span>
+      </div>
+      <div class="queue-list" id="queueList">
+        <div class="empty">暂无待答请求<div class="empty-sub">客户端发来的请求会出现在这里</div></div>
+      </div>
+      <div class="col-head sub">
+        <span>最近完成</span>
+        <span class="pill dim" id="recentCount">0</span>
+      </div>
+      <div class="recent-list" id="recentList"></div>
+    </aside>
+
+    <section class="col detail-col" id="detailCol">
+      <div class="detail-empty" id="detailEmpty">
+        <div class="de-badge">◍</div>
+        <h2>选择一个请求开始</h2>
+        <p>左侧队列里点任意一条，能看到完整的对话上下文、工具清单与请求参数。</p>
+        <div class="de-keys">
+          <span><kbd>Enter</kbd> 发送</span>
+          <span><kbd>Shift</kbd>/<kbd>Ctrl</kbd><kbd>↵</kbd> 换行</span>
+          <span><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>↵</kbd> 发送并结束</span>
+          <span><kbd>Esc</kbd> 取消选中</span>
+        </div>
+      </div>
+
+      <div class="detail" id="detail" hidden>
+        <div class="detail-head">
+          <div class="dh-main">
+            <div class="dh-title">
+              <span class="model-chip" id="dModel">—</span>
+              <span class="proto-chip" id="dProto">—</span>
+              <span class="state-badge" id="dState">queued</span>
+            </div>
+            <div class="dh-sub">
+              <span id="dId" class="mono"></span>
+              <span class="sep">·</span>
+              <span id="dTokens"></span>
+              <span class="sep">·</span>
+              <span id="dClient"></span>
+            </div>
+          </div>
+          <div class="dh-actions">
+            <button class="btn ghost" id="btnAbort">中断</button>
+            <button class="btn ghost" id="btnFinish">结束输出</button>
+          </div>
+        </div>
+
+        <div class="thread" id="thread"></div>
+
+        <div class="composer" id="composer">
+          <div class="comp-bar">
+            <div class="tabs" id="tabs">
+              <button class="tab active" data-ch="content">正文</button>
+              <button class="tab" data-ch="reasoning">思考</button>
+            </div>
+            <label class="switch" title="真流式：输入即输出，不需要手动发送">
+              <input type="checkbox" id="liveToggle"><span class="sw"></span>真流式
+            </label>
+            <div class="comp-meta">
+              <span id="bufInfo" class="muted">—</span>
+              <span class="grow"></span>
+              <button class="mini" id="btnTool" title="插入工具调用">＋ 工具</button>
+            </div>
+          </div>
+
+          <div class="tool-panel" id="toolPanel" hidden>
+            <input type="text" id="toolName" placeholder="工具名，例如 get_weather">
+            <textarea id="toolArgs" rows="3" placeholder='{"city":"杭州"}'></textarea>
+            <div class="tool-actions">
+              <button class="btn ghost" id="toolCancel">取消</button>
+              <button class="btn" id="toolSend">加入队列</button>
+            </div>
+          </div>
+
+          <textarea id="editor" class="editor" rows="5" placeholder="在这里写回答。发出去后系统会按模型节奏逐字吐给客户端。"></textarea>
+
+          <div class="comp-foot">
+            <div class="hints">
+              <kbd>Enter</kbd> 发送
+              <span class="sep">|</span>
+              <kbd>Shift</kbd>/<kbd>Ctrl</kbd><kbd>↵</kbd> 换行
+              <span class="sep">|</span>
+              <kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>↵</kbd> 发送并结束
+            </div>
+            <div class="send-group">
+              <button class="btn" id="btnSend" title="把内容推入流式队列">发送</button>
+              <button class="btn primary" id="btnSendEnd" title="推入并立即结束">发送并结束</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="col insp-col">
+      <div class="col-head"><span>请求检查器</span></div>
+      <div class="insp" id="insp">
+        <div class="empty small">未选中请求</div>
+      </div>
+    </aside>
+  </main>
+</div>
+
+<div class="modal" id="settingsModal" hidden>
+  <div class="modal-card wide">
+    <div class="modal-head">
+      <h3>设置</h3>
+      <button class="icon-btn" id="setClose">✕</button>
+    </div>
+    <div class="modal-tabs" id="modalTabs">
+      <button class="mtab active" data-pane="sim">拟真节奏</button>
+      <button class="mtab" data-pane="models">模型</button>
+      <button class="mtab" data-pane="keys">API 密钥</button>
+      <button class="mtab" data-pane="im">通知通道</button>
+    </div>
+
+    <div class="pane" id="pane-sim">
+      <p class="muted small mb">改动即时生效，只影响之后产生的流式输出。</p>
+      <div class="field"><label>基础输出速度 <b id="vRate">46</b> tok/s</label><input type="range" id="sRate" min="8" max="120" step="1"></div>
+      <div class="field"><label>速度抖动 <b id="vJitter">18</b></label><input type="range" id="sJitter" min="0" max="40" step="1"></div>
+      <div class="field"><label>首 token 基础延迟 <b id="vFt">380</b> ms</label><input type="range" id="sFt" min="0" max="3000" step="20"></div>
+      <div class="field"><label>每 prompt token 增加 <b id="vPpt">2.1</b> ms</label><input type="range" id="sPpt" min="0" max="8" step="0.1"></div>
+      <div class="field"><label>句子停顿 <b id="vSent">150</b> ms</label><input type="range" id="sSent" min="0" max="600" step="10"></div>
+
+      <div class="field">
+        <label class="switch">
+          <input type="checkbox" id="sKeepAlive"><span class="sw"></span>自动保活（排队/等人输入时按协议发心跳，防止客户端空闲超时）
+        </label>
+      </div>
+      <div class="field"><label>保活间隔 <b id="vKa">15000</b> ms</label><input type="range" id="sKa" min="3000" max="60000" step="1000"></div>
+    </div>
+
+    <div class="pane" id="pane-models" hidden>
+      <div class="model-list" id="modelList"></div>
+      <div class="model-form">
+        <div class="mf-grid">
+          <input type="text" id="mName" placeholder="模型名（客户端看到的名字）">
+          <input type="text" id="mDisplay" placeholder="显示名">
+          <input type="number" id="mContext" placeholder="上下文长度">
+          <input type="number" id="mRate" step="0.05" placeholder="速度倍率 1.0">
+        </div>
+        <textarea id="mPersona" rows="3" placeholder="人格说明：值守人看到的风格指引"></textarea>
+        <div class="caps" id="mCaps"></div>
+        <div class="mf-actions">
+          <button class="btn ghost" id="mNew">新建</button>
+          <button class="btn ghost danger" id="mDelete">删除</button>
+          <button class="btn primary" id="mSave">保存</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane" id="pane-keys" hidden>
+      <p class="muted small mb">
+        客户端用 <code>Authorization: Bearer &lt;key&gt;</code> 或 <code>x-api-key: &lt;key&gt;</code> 连接。
+        宽松模式下 Ollama 这类不发 key 的客户端也能直接接入。
+      </p>
+      <div class="mf-grid mb">
+        <div class="field">
+          <label>鉴权模式</label>
+          <select id="kMode">
+            <option value="optional">宽松 · 未带 key 也放行</option>
+            <option value="strict">严格 · 必须有效 key</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>匿名限流（每 IP 每分钟，0 = 不限）</label>
+          <input type="number" id="kAnonRpm" min="0" step="10" value="0">
+        </div>
+      </div>
+      <div class="key-list" id="keyList"></div>
+      <div class="key-form">
+        <div class="mf-grid">
+          <input type="text" id="kName" placeholder="用途备注，例如：生产环境">
+          <input type="number" id="kRpm" placeholder="RPM 上限（0 不限）">
+          <input type="number" id="kQuota" placeholder="token 配额（0 不限）">
+          <input type="text" id="kModels" placeholder="模型白名单，逗号分隔；空 = 全部">
+        </div>
+        <div class="mf-actions">
+          <button class="btn primary" id="kCreate">新建密钥</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="pane" id="pane-im" hidden>
+      <p class="muted small mb">改了通道配置需要重启服务生效。</p>
+      <div class="field"><label>Telegram Bot Token</label><input type="text" id="tgToken" placeholder="123456:ABC-DEF..."></div>
+      <div class="field"><label>Telegram Chat ID（逗号分隔，可多个）</label><input type="text" id="tgChats" placeholder="-1001234567890"></div>
+      <div class="field"><label>OneBot v11 上报地址（NapCat / LLOneBot）</label><input type="text" id="obUrl" placeholder="http://127.0.0.1:3000"></div>
+      <div class="field"><label>OneBot 令牌</label><input type="text" id="obToken" placeholder="可留空"></div>
+      <div class="field"><label>OneBot 目标（u:QQ号 或 g:群号）</label><input type="text" id="obTarget" placeholder="u:123456789"></div>
+      <div class="field"><label>企业微信群机器人 Webhook</label><input type="text" id="wecomHook" placeholder="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=..."></div>
+      <p class="muted small" style="margin-top:10px">OneBot 请把「事件上报」指向 <code id="obHint">http://本机IP:11434/im/onebot</code>（HTTP POST 格式）。</p>
+    </div>
+
+    <div class="modal-actions">
+      <button class="btn ghost" id="setSave">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-wrap" id="toastWrap"></div>
+
+<script src="app.js?__BUILD__"></script>
+</body>
+</html>

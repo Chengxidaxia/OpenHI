@@ -1,0 +1,18 @@
+# 运行时数据：config.json 含面板令牌与 API Key，*.db 含全部问答记录
+data/
+
+# 本地工作区记忆，不进版本库
+.workbuddy/
+
+# 依赖与构建产物
+node_modules/
+*.exe
+!值守台.exe
+!启动服务.exe
+
+# 归档与临时文件
+*.7z
+*.zip
+*.log
+.DS_Store
+Thumbs.db
