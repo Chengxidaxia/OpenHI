@@ -25,6 +25,7 @@ const S = {
   lastSent: '',
   feedBuf: '',
   feedTimer: null,
+  composing: false, // 输入法正在组词，此时编辑器里的拼音还不是最终内容
 };
 
 /* ------------------------------- 小工具 -------------------------------- */
@@ -270,8 +271,16 @@ function renderHead(d) {
   $('#dTokens').textContent = num(d.promptTokens) + ' prompt tokens';
   $('#dClient').textContent = (d.client || '') + (d.stream ? ' · 流式' : ' · 整包');
 
-  const isThinking = (S.models.find((m) => m.name === d.model)?.caps || []).includes('thinking');
-  $('#tabs').querySelector('[data-ch="reasoning"]').style.display = isThinking ? '' : 'none';
+  // 思考通道始终可切：模型没声明 thinking 能力时只做弱化提示，不再把 tab 藏起来
+  const caps = (S.models.find((m) => m.name === d.model)?.caps) || [];
+  const thinkTab = $('#tabs').querySelector('[data-ch="reasoning"]');
+  if (thinkTab) {
+    const supported = caps.includes('thinking');
+    thinkTab.classList.toggle('soft', !supported);
+    thinkTab.title = supported
+      ? '思考内容走 reasoning_content / thinking 字段'
+      : '该模型未声明 thinking 能力，客户端可能忽略思考内容';
+  }
 
   const lock = d.state === 'done' || d.state === 'failed' || d.state === 'aborted' || d.readOnly;
   $('#btnSend').disabled = lock;
@@ -496,6 +505,7 @@ function clearEditor() {
   ed.style.height = '';
   S.lastSent = '';
   S.feedBuf = '';
+  S.composing = false;
   if (S.feedTimer) {
     clearTimeout(S.feedTimer);
     S.feedTimer = null;
@@ -534,8 +544,10 @@ function flushFeed() {
 }
 
 /** 真流式：输入框里的增量直接进队列，不需要手动发送 */
-function onLiveInput() {
+function onLiveInput(e) {
   if (!S.live || !S.currentId) return;
+  // 输入法组词期间编辑器里是拼音/候选，不是最终内容，等 compositionend 再算增量
+  if (S.composing || (e && e.isComposing)) return;
   const ed = $('#editor');
   const v = ed.value;
   if (!v.startsWith(S.lastSent)) {
@@ -819,7 +831,19 @@ function bindEvents() {
     setLive(e.target.checked);
     toast(S.live ? '真流式已开启：输入即输出' : '真流式已关闭：恢复手动发送');
   });
-  $('#editor').addEventListener('input', onLiveInput);
+
+  const ed = $('#editor');
+  ed.addEventListener('input', onLiveInput);
+  // 输入法：组词结束（上屏）后才把这一段算作增量
+  ed.addEventListener('compositionstart', () => {
+    S.composing = true;
+  });
+  ed.addEventListener('compositionend', () => {
+    S.composing = false;
+    // 某些浏览器在 compositionend 之后才补发 input，这里先算一次，
+    // 后面的 input 因为 value 已等于 lastSent，增量是空，不会重复发送
+    onLiveInput();
+  });
 
   $('#btnSend').addEventListener('click', () => send(false));
   $('#btnSendEnd').addEventListener('click', () => send(true));
@@ -855,6 +879,8 @@ function bindEvents() {
     if (e.key !== 'Enter') return;
     const inEditor = e.target === $('#editor');
     const composing = e.isComposing || e.keyCode === 229;
+    // 输入法组词时的回车是"选字"，不能当成发送
+    if (composing) return;
 
     // Ctrl/Cmd + Shift + Enter：发送并结束
     if ((e.ctrlKey || e.metaKey) && e.shiftKey) {
