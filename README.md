@@ -30,9 +30,13 @@
 Ollama 客户端     http://127.0.0.1:11434
 OpenAI / DeepSeek http://127.0.0.1:11434/v1
 Anthropic         http://127.0.0.1:11434
-值守面板          http://127.0.0.1:11434/panel?t=<令牌>
+AI 聊天页         http://127.0.0.1:11434/chat   （走服务端代理）
+值守面板          http://127.0.0.1:11434/panel  （需要令牌）
+面板令牌          xxxxxxxx
 API Key           sk-oh-xxxx...
 ```
+
+面板要令牌；聊天页不需要，它由服务端代为调用，密钥不出服务端。
 
 ## 协议覆盖
 
@@ -155,7 +159,19 @@ msg = client.messages.create(
 
 **写回答 → 发送**。系统按模型该有的节奏把字吐出去：先等一段首 token 延迟，然后一小块一小块地流，句子结束会顿一下，停顿时长随标点变化。客户端看到的和真实推理服务没有区别。
 
-`Ctrl+Enter` 发送，`Ctrl+Shift+Enter` 发送并结束输出。
+| 快捷键 | 作用 |
+|---|---|
+| `Enter` | 发送（保持连接，后面还能继续追加） |
+| `Shift+Enter` / `Ctrl+Enter` | 换行 |
+| `Ctrl+Shift+Enter` | 发送并结束输出 |
+
+右上角 ☀/☾ 切换浅色 / 深色主题，选择存在 localStorage，刷新后保持。
+
+### 真流式输入
+
+输入框上方有个 **真流式** 开关。打开后不需要点发送：**敲进去的字就是输出**，每 80ms 把增量推进队列，客户端那边跟着一个字一个字地出现。手动发送按钮会隐藏，快捷键行为不变（`Enter` 确认这一段并清空，`Ctrl+Shift+Enter` 收尾）。
+
+真流式只支持追加：已发出的内容不能回删或中间插入，否则本地文本与服务端对不上，编辑器会退回上一个已发送的状态并提示。
 
 ### 三个输出通道
 
@@ -189,6 +205,7 @@ msg = client.messages.create(
 | 首 token 基础延迟 | 380 ms | 从**请求到达**开始算 |
 | 每 prompt token 增加 | 2.1 ms | 长上下文 prefill 更久 |
 | 句子停顿 | 150 ms | 句号/换行后的停顿基准 |
+| 自动保活 | 开 / 15 s | 排队或等人输入时按协议发心跳（SSE 注释行 / Anthropic `ping` / Ollama 空 delta），避免客户端空闲超时断开 |
 
 首 token 延迟从请求到达那一刻开始计时，所以值守人十分钟后才接单，客户端看到的 TTFT 就是十分钟——如果在乎这个数字，就早点接。
 
@@ -228,16 +245,25 @@ msg = client.messages.create(
     "maxInflight": 32       // 并发超限直接 429，和真实服务商一样
   },
   "panel": { "token": "..." },
-  "sim": { "...": "见上文" },
+  "sim": {
+    "...": "见上文",
+    "keepAlive": { "enabled": true, "interval": 15000 }
+  },
   "queue": {
     "requestTimeout": 600000,
-    "stallTimeout": 240000
+    "stallTimeout": 240000   // 接单后这么久没有任何输出就释放，避免客户端一直挂着
+  },
+  "chat": {
+    "enabled": true,         // AI 聊天页开关
+    "rpm": 60                // 每个 IP 每分钟上限，0 不限
   },
   "im": { "telegram": {}, "onebot": {}, "wecom": {} }
 }
 ```
 
 环境变量可以覆盖：`OPENHUMAN_PORT`、`OPENHUMAN_HOST`、`OPENHUMAN_API_KEY`、`OPENHUMAN_PANEL_TOKEN`。
+
+`data/config.json` 里有面板令牌和默认 API Key，**不要提交到版本库**（`.gitignore` 已排除整个 `data/`）。
 
 ## 目录
 
@@ -259,9 +285,10 @@ src/
   panel/api.js          面板 REST + SSE
   im/index.js           通知通道
 public/panel/           值守台前端
+public/chat/            AI 聊天页前端（调用 /chat/api 服务端代理）
 scripts/smoke.js        全协议自测
 tools/launcher.cpp      两个 exe 的源码
-data/                   config.json、openhuman.db、launcher.log、server.log（运行时生成）
+data/                   config.json、openhuman.db、launcher.log、server.log（运行时生成，已 gitignore）
 ```
 
 ## 自测
