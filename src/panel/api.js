@@ -64,6 +64,9 @@ function authed(req, url) {
   }
 }
 
+// 每个请求都写一次 operators 表太重（真流式下每秒十几次），节流到 5 秒一次
+const lastTouch = new Map();
+
 function touchOperator(req, body) {
   const c = parseCookies(req);
   let sid = (c[cookieName] || '').split('.')[0];
@@ -73,8 +76,12 @@ function touchOperator(req, body) {
   }
   const id = (body && body.operatorId) || sid.slice(0, 10);
   const name = (body && body.operatorName) || online.get(id)?.name || '值守员';
-  online.set(id, { id, name, lastSeen: now() });
-  q.setOperator(id, name);
+  const t = now();
+  online.set(id, { id, name, lastSeen: t });
+  if (!lastTouch.has(id) || t - lastTouch.get(id) > 5000) {
+    lastTouch.set(id, t);
+    q.setOperator(id, name);
+  }
   return id;
 }
 

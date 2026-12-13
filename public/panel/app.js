@@ -26,6 +26,8 @@ const S = {
   feedBuf: '',
   feedTimer: null,
   composing: false, // 输入法正在组词，此时编辑器里的拼音还不是最终内容
+  sending: false, // 一次发送没回来之前不允许再发，避免连按 Enter 重复入队
+  refreshing: false,
 };
 
 /* ------------------------------- 小工具 -------------------------------- */
@@ -119,6 +121,17 @@ async function api(path, body) {
 }
 
 async function refreshState() {
+  // 轮询 2.5s 一次，慢的时候（带附件的请求）容易叠起来，叠了就跳过这一轮
+  if (S.refreshing) return;
+  S.refreshing = true;
+  try {
+    await refreshStateInner();
+  } finally {
+    S.refreshing = false;
+  }
+}
+
+async function refreshStateInner() {
   const st = await api('/state');
   S.pending = st.pending || [];
   S.recent = st.recent || [];
@@ -247,9 +260,13 @@ async function select(id) {
 }
 
 async function refreshCurrent(full = false) {
-  if (!S.currentId) return;
+  const id = S.currentId;
+  if (!id) return;
   // 非全量刷新只要运行态（输出、状态），不要 prompt —— 附件可能有几 MB
-  const d = await api('/requests/' + encodeURIComponent(S.currentId) + (full ? '' : '?live=1'));
+  const d = await api('/requests/' + encodeURIComponent(id) + (full ? '' : '?live=1'));
+  // 请求期间用户切到了别的请求：这份数据已经过期，直接丢掉，
+  // 否则会把上一条的正文/检查器内容画到当前请求上
+  if (S.currentId !== id) return;
   const prev = S.current;
   // 检查器要用 prompt.system，live 响应里没有就沿用上一次的
   if (!d.prompt && prev && prev.prompt) d.prompt = prev.prompt;
@@ -270,6 +287,16 @@ function renderHead(d) {
   const badge = $('#dState');
   badge.textContent = d.state;
   badge.className = 'state-badge ' + d.state;
+
+  // 两人同时作答时服务端不会拦（谁先动手谁接管），至少在这里提示一下
+  const claim = $('#dClaim');
+  if (claim) {
+    const mine = S.firstName || '';
+    const other = d.claimedBy && mine && d.claimedBy !== mine ? d.claimedBy : '';
+    claim.hidden = !other;
+    claim.textContent = other ? `已被 ${other} 接管` : '';
+    claim.title = other ? '两人同时输入会互相打断，建议先和对方确认' : '';
+  }
   $('#dId').textContent = d.id;
   $('#dTokens').textContent = num(d.promptTokens) + ' prompt tokens';
   $('#dClient').textContent = (d.client || '') + (d.stream ? ' · 流式' : ' · 整包');
@@ -631,14 +658,23 @@ function setLive(on) {
 }
 
 async function send(end = false) {
+  if (S.sending) return; // 连按 Enter 时后一次直接丢掉，避免同一段文字重复入队
   if (!S.currentId || !S.current) return toast('先选一个请求', 'err');
 
   // 真流式：文字早已在流里，这里只做「确认这一段 / 结束输出」
   if (S.live) {
     flushFeed();
-    if (end) await finishOut();
-    else toast('已实时送达');
     clearEditor();
+    if (end) {
+      S.sending = true;
+      try {
+        await finishOut();
+      } finally {
+        S.sending = false;
+      }
+    } else {
+      toast('已实时送达');
+    }
     return;
   }
 
@@ -647,6 +683,7 @@ async function send(end = false) {
   if (!text.trim()) return toast('内容为空', 'err');
   const ch = S.channel;
   const id = S.currentId;
+  S.sending = true;
   try {
     await api(`/requests/${encodeURIComponent(id)}/text`, { delta: text, channel: ch });
     S.sentChars += text.length;
@@ -657,6 +694,8 @@ async function send(end = false) {
     scheduleRefresh();
   } catch (e) {
     toast(e.message, 'err');
+  } finally {
+    S.sending = false;
   }
 }
 
