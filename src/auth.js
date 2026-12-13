@@ -110,6 +110,16 @@ function hitRate(id) {
   return arr.length;
 }
 
+// 匿名客户端每来一个 IP 就多一个键，这里定期清掉过期窗口，避免长期运行内存只增不减
+setInterval(() => {
+  const t = now();
+  for (const [id, arr] of windows) {
+    const kept = arr.filter((x) => t - x < 60000);
+    if (kept.length) windows.set(id, kept);
+    else windows.delete(id);
+  }
+}, 600000).unref?.();
+
 function rateInfo(key) {
   const t = now();
   const arr = (windows.get(key.id) || []).filter((x) => t - x < 60000);

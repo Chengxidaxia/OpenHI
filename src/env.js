@@ -51,6 +51,10 @@ const DEFAULTS = {
     // 接单后长时间无输出自动释放（毫秒）
     stallTimeout: 240000,
   },
+  // 历史请求保留策略：附件让库增长很快，超过保留期的请求会连同 prompt 一起清掉
+  db: {
+    retentionDays: 30,
+  },
   // AI 聊天页：走服务端代理，密钥不出服务端
   chat: {
     enabled: true,

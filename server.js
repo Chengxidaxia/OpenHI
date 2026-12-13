@@ -130,7 +130,12 @@ async function chatProxy(req, res, url, p) {
     try {
       body = await readJson(req);
     } catch (e) {
-      return sendJson(res, { error: { message: e.message, type: 'invalid_request_error' } }, e.status || 400);
+      return sendJson(
+        res,
+        { error: { message: e.message, type: 'invalid_request_error' } },
+        e.status || 400,
+        e.status === 413 ? { connection: 'close' } : {}
+      );
     }
     const up = await fetch(loopbackBase() + '/v1/chat/completions', {
       method: 'POST',
@@ -236,7 +241,8 @@ async function route(req, res, url) {
       body = await readJson(req);
     } catch (e) {
       const err = auth.errorFor(proto, e.status || 400, e.message || 'invalid request body', 'invalid_json');
-      return sendJson(res, err.body, err.status);
+      // 413 时请求体没读完，连接不能再复用
+      return sendJson(res, err.body, err.status, e.status === 413 ? { connection: 'close' } : {});
     }
   }
 

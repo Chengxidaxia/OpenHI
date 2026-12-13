@@ -116,6 +116,32 @@ function migratePrompts() {
 }
 migratePrompts();
 
+/* --------------------------- 历史请求保留策略 --------------------------- */
+
+/**
+ * 附件会让库长得很快，按 db.retentionDays 清理过期请求（含 request_prompts）。
+ * 默认 30 天；设成 0 表示永久保留。
+ */
+function pruneOld() {
+  const days = Number(config.db && config.db.retentionDays) || 0;
+  if (days <= 0) return;
+  const cutoff = now() - days * 86400000;
+  const n = db.prepare('SELECT COUNT(*) AS c FROM requests WHERE created_at < ?').get(cutoff);
+  if (!n || !n.c) return;
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM requests WHERE created_at < ?').run(cutoff);
+    db.prepare('DELETE FROM request_prompts WHERE id NOT IN (SELECT id FROM requests)').run();
+    db.exec('COMMIT');
+    console.log(`[db] 已清理 ${n.c} 条超过 ${days} 天的历史请求`);
+  } catch (e) {
+    db.exec('ROLLBACK');
+    console.error('[db] 历史清理失败：', e.message);
+  }
+}
+pruneOld();
+setInterval(pruneOld, 6 * 3600 * 1000).unref?.();
+
 /* ---------------------------- 老库结构自动升级 ---------------------------- */
 
 function ensureColumn(table, col, ddl) {

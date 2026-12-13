@@ -282,6 +282,9 @@ tab 始终可切。模型没声明 `thinking` 能力时，「思考」会弱化�
     "requestTimeout": 600000,
     "stallTimeout": 240000   // 接单后这么久没有任何输出就释放，避免客户端一直挂着
   },
+  "db": {
+    "retentionDays": 30      // 历史请求保留天数，0 = 永久保留；附件会让库长得快
+  },
   "chat": {
     "enabled": true,         // AI 聊天页开关
     "rpm": 60                // 每个 IP 每分钟上限，0 不限

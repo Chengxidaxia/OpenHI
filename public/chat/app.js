@@ -203,26 +203,48 @@ function renderMessages() {
     return;
   }
   $('#chatTitle').textContent = c.title;
-  box.innerHTML = c.msgs
-    .map((m) => {
-      const reasoning = m.reasoning
-        ? `<details class="reasoning" ${m.streaming ? 'open' : ''}><summary>思考过程</summary><div>${md(m.reasoning)}</div></details>`
-        : '';
-      const pending = m.pending
-        ? '<div class="pending-note"><span class="spin"></span>已送达值守队列，等待真人作答…</div>'
-        : md(m.content || '');
-      const cursor = m.streaming ? '<span class="cursor"></span>' : '';
-      const attachments = renderAttachments(m.attachments);
-      return `<div class="msg ${m.role}">
-        <div class="avatar">${m.role === 'user' ? '你' : 'AI'}</div>
-        <div class="body">
-          <div class="role">${m.role === 'user' ? '你' : esc(m.model || 'OpenHuman')}</div>
-          ${reasoning}<div class="content">${pending}${cursor}</div>${attachments}
-        </div>
-      </div>`;
-    })
-    .join('');
+  box.innerHTML = c.msgs.map((m, i) => msgHtml(m, i)).join('');
   scrollBottom();
+}
+
+/** 单条消息的 HTML，全量渲染和流式增量渲染共用 */
+function msgHtml(m, idx) {
+  const reasoning = m.reasoning
+    ? `<details class="reasoning" ${m.streaming ? 'open' : ''}><summary>思考过程</summary><div>${md(m.reasoning)}</div></details>`
+    : '';
+  const pending = m.pending
+    ? '<div class="pending-note"><span class="spin"></span>已送达值守队列，等待真人作答…</div>'
+    : md(m.content || '');
+  const cursor = m.streaming ? '<span class="cursor"></span>' : '';
+  const attachments = renderAttachments(m.attachments);
+  return `<div class="msg ${m.role}" data-mid="${idx}">
+    <div class="avatar">${m.role === 'user' ? '你' : 'AI'}</div>
+    <div class="body">
+      <div class="role">${m.role === 'user' ? '你' : esc(m.model || 'OpenHuman')}</div>
+      ${reasoning}<div class="content">${pending}${cursor}</div>${attachments}
+    </div>
+  </div>`;
+}
+
+/**
+ * 流式输出时只重画最后一条消息。
+ * 原来每个 delta 都 renderMessages()，会重建整个列表（含所有历史图片 <img>），
+ * 长对话下每来一个字都要重排一遍，明显卡顿。
+ */
+let patchQueued = false;
+function patchLastMessage() {
+  if (patchQueued) return;
+  patchQueued = true;
+  requestAnimationFrame(() => {
+    patchQueued = false;
+    const c = active();
+    if (!c || !c.msgs.length) return;
+    const i = c.msgs.length - 1;
+    const el = document.querySelector(`.msg[data-mid="${i}"]`);
+    if (!el) return renderMessages();
+    el.outerHTML = msgHtml(c.msgs[i], i);
+    scrollBottom();
+  });
 }
 
 function renderSuggest() {
@@ -323,11 +345,40 @@ async function send(text) {
         }
         return { role: m.role, content: m.content };
       });
+    // 历史附件每轮都会重新上传，超过服务端 24MB 限制前先自行瘦身
+    const payload = { model, messages, stream: true, stream_options: { include_usage: true } };
+    let body = JSON.stringify(payload);
+    const MAX_BODY = 16 * 1024 * 1024;
+    if (body.length > MAX_BODY) {
+      let trimmed = 0;
+      for (let i = 0; i < messages.length - 1 && body.length > MAX_BODY; i++) {
+        if (typeof messages[i].content === 'string') continue;
+        messages[i] = {
+          role: messages[i].role,
+          content: messages[i].content
+            .map((p) => (p.type === 'text' ? p.text : ''))
+            .filter(Boolean)
+            .join('\n'),
+        };
+        trimmed++;
+        body = JSON.stringify(payload);
+      }
+      if (trimmed) toast(`历史附件过多，已省略 ${trimmed} 条早期附件`, 'err');
+    }
+    if (body.length > MAX_BODY) {
+      reply.pending = false;
+      reply.content = '⚠ 请求体过大（历史附件累积），请新建对话或减少附件后重试。';
+      save();
+      renderMessages();
+      toast('请求体过大', 'err');
+      return;
+    }
+
     const res = await fetch(BASE + '/chat/api/chat', {
       method: 'POST',
       signal: ctrl.signal,
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ model, messages, stream: true, stream_options: { include_usage: true } }),
+      body,
     });
     if (!res.ok || !res.body) {
       let msg = 'HTTP ' + res.status;
@@ -335,6 +386,7 @@ async function send(text) {
         const j = await res.json();
         msg = j?.error?.message || msg;
       } catch {}
+      if (res.status === 413) msg = '请求体过大，请减少附件或新建对话';
       throw new Error(msg);
     }
 
@@ -362,7 +414,7 @@ async function send(text) {
         if (!d) continue;
         if (d.reasoning_content) reply.reasoning = (reply.reasoning || '') + d.reasoning_content;
         if (d.content) reply.content = (reply.content || '') + d.content;
-        renderMessages();
+        patchLastMessage();
       }
     }
     reply.streaming = false;

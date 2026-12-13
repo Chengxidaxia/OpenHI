@@ -11,19 +11,65 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 function readBody(req, limit = 24 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
+    // 先看 Content-Length：超大请求连读都不用读，直接回 413
+    const declared = Number(req.headers['content-length'] || 0);
+    if (declared && declared > limit) {
+      return reject(
+        Object.assign(new Error(`payload too large (max ${Math.round(limit / 1024 / 1024)}MB)`), { status: 413 })
+      );
+    }
+
     let size = 0;
     const chunks = [];
-    req.on('data', (c) => {
+    let done = false;
+
+    const cleanup = () => {
+      req.removeListener('data', onData);
+      req.removeListener('end', onEnd);
+      req.removeListener('error', onError);
+    };
+
+    // 超限时不能立刻 req.destroy()，否则调用方没机会把 413 写回去，
+    // 客户端只会看到连接被重置。先暂停接收，留一点时间回包，再断开。
+    const fail = (err) => {
+      if (done) return;
+      done = true;
+      cleanup();
+      try {
+        req.pause();
+      } catch {}
+      setTimeout(() => {
+        try {
+          req.destroy();
+        } catch {}
+      }, 500).unref?.();
+      reject(err);
+    };
+
+    function onData(c) {
       size += c.length;
       if (size > limit) {
-        reject(Object.assign(new Error('payload too large'), { status: 413 }));
-        req.destroy();
+        fail(Object.assign(new Error(`payload too large (max ${Math.round(limit / 1024 / 1024)}MB)`), { status: 413 }));
         return;
       }
       chunks.push(c);
-    });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
+    }
+    function onEnd() {
+      if (done) return;
+      done = true;
+      cleanup();
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    }
+    function onError(e) {
+      if (done) return;
+      done = true;
+      cleanup();
+      reject(e);
+    }
+
+    req.on('data', onData);
+    req.on('end', onEnd);
+    req.on('error', onError);
   });
 }
 
@@ -226,10 +272,21 @@ function guessImageMime(s) {
 /** 估算 data URL 解码后的字节数，仅用于面板显示 */
 function dataSize(s) {
   const str = String(s || '');
-  const i = str.indexOf(',');
-  if (!str.startsWith('data:') || i < 0) return null;
-  const b64 = str.slice(i + 1);
-  return Math.floor((b64.length * 3) / 4 - (b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0));
+  if (!str.startsWith('data:')) return null;
+  const comma = str.indexOf(',');
+  if (comma < 0) return null;
+  const meta = str.slice(5, comma);
+  const body = str.slice(comma + 1);
+  // 非 base64 的 data URL（data:text/plain,hello）是百分号编码的文本，不能按 3/4 折算
+  if (!/;base64$/i.test(meta)) {
+    try {
+      return Buffer.byteLength(decodeURIComponent(body), 'utf8');
+    } catch {
+      return Buffer.byteLength(body, 'utf8');
+    }
+  }
+  const pad = body.endsWith('==') ? 2 : body.endsWith('=') ? 1 : 0;
+  return Math.max(0, Math.floor((body.length * 3) / 4) - pad);
 }
 
 function imageAttachment(value) {
