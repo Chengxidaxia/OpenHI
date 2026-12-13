@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const { q } = require('../db');
 const queue = require('../queue');
 const tok = require('../tokenizer');
-const { now, sendJson, Sse, readJson, rand } = require('../util');
+const { now, sendJson, Sse, readJson, rand, imageAttachment, fileAttachment } = require('../util');
 
 const msgId = () => 'msg_' + crypto.randomBytes(16).toString('hex').slice(0, 24);
 const toolId = () => 'toolu_' + crypto.randomBytes(16).toString('hex').slice(0, 24);
@@ -21,7 +21,8 @@ function flattenContent(content) {
       if (!b) return '';
       if (b.type === 'text') return b.text || '';
       if (b.type === 'tool_result') return typeof b.content === 'string' ? b.content : flattenContent(b.content);
-      if (b.type === 'image') return '[image]';
+      // 图片与文档不进正文，由 attachments 单独承载，避免与附件卡片重复
+      if (b.type === 'image' || b.type === 'document') return '';
       if (b.type === 'thinking') return '';
       return b.text || '';
     })
@@ -29,11 +30,39 @@ function flattenContent(content) {
     .join('\n');
 }
 
+/** Anthropic 图片/文档 → 统一附件结构 */
+function attachmentsOf(content) {
+  if (!Array.isArray(content)) return [];
+  const out = [];
+  for (const b of content) {
+    if (!b || typeof b !== 'object') continue;
+    if (b.type === 'image') {
+      const s = b.source || {};
+      const a = imageAttachment(s.type === 'base64' ? s.data : s.url || s.data);
+      if (a) out.push(a);
+    } else if (b.type === 'document') {
+      const s = b.source || {};
+      const name = s.filename || b.title || 'file';
+      let a = null;
+      if (s.type === 'text') {
+        // 纯文本文档的 data 是原文，不是 base64，得先编码再包装成 data URL
+        const b64 = Buffer.from(String(s.data || ''), 'utf8').toString('base64');
+        a = fileAttachment('data:' + (s.media_type || 'text/plain') + ';base64,' + b64, name, s.media_type || 'text/plain');
+      } else {
+        a = fileAttachment(s.type === 'base64' ? s.data : s.url || s.data, name, s.media_type || '');
+      }
+      if (a) out.push(a);
+    }
+  }
+  return out;
+}
+
 function normalize(body) {
   const messages = (body.messages || []).map((m) => ({
     role: m.role,
     content: m.content,
     text: flattenContent(m.content),
+    attachments: attachmentsOf(m.content),
     tool_call_id: Array.isArray(m.content) ? m.content.find((b) => b && b.type === 'tool_result')?.tool_use_id : null,
   }));
   const system = flattenContent(body.system || '');
@@ -90,7 +119,12 @@ async function handleMessages(req, res, body) {
     endpoint: '/v1/messages',
     model,
     prompt: {
-      messages: norm.messages.map((m) => ({ role: m.role, content: m.text })),
+      messages: norm.messages.map((m) => ({
+        role: m.role,
+        content: m.text,
+        attachments: m.attachments,
+        tool_call_id: m.tool_call_id || undefined,
+      })),
       tools: norm.tools,
       system: norm.system,
       options: {

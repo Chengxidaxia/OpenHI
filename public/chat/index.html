@@ -63,11 +63,20 @@
 
     <div class="composer-wrap">
       <div class="composer" id="composer">
-        <textarea id="input" rows="1" placeholder="发送消息…（Enter 发送，Shift+Enter 换行）"></textarea>
+        <div class="attach-preview" id="attachPreview" hidden></div>
+        <textarea id="input" rows="1" placeholder="发送消息…（可附图片/文件，Enter 发送）"></textarea>
         <div class="composer-bar">
-          <span class="hint" id="hint">Enter 发送 · Shift+Enter 换行</span>
-          <button class="send-btn" id="sendBtn" title="发送">发送</button>
-          <button class="stop-btn" id="stopBtn" title="停止生成" hidden>■ 停止</button>
+          <div class="composer-tools">
+            <button class="tool-btn" id="imgBtn" title="添加图片">🖼 图片</button>
+            <button class="tool-btn" id="fileBtn" title="添加文件">📎 文件</button>
+            <input type="file" id="imgInput" accept="image/*" multiple hidden>
+            <input type="file" id="fileInput" multiple hidden>
+            <span class="hint" id="hint">Enter 发送 · Shift+Enter 换行</span>
+          </div>
+          <div class="composer-actions">
+            <button class="send-btn" id="sendBtn" title="发送">发送</button>
+            <button class="stop-btn" id="stopBtn" title="停止生成" hidden>■ 停止</button>
+          </div>
         </div>
       </div>
       <div class="foot-note">由 OpenHuman 提供 · 回答来自真人值守，请勿输入敏感信息</div>

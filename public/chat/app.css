@@ -171,7 +171,13 @@ select:focus { outline: none; border-color: var(--accent); }
   width: 100%; border: 0; background: transparent; resize: none;
   outline: none; max-height: 180px; min-height: 28px; line-height: 1.6;
 }
-.composer-bar { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
+.composer-bar { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; gap: 10px; }
+.composer-tools, .composer-actions { display: flex; align-items: center; gap: 8px; }
+.tool-btn {
+  background: transparent; border: 1px solid var(--line); border-radius: 8px;
+  padding: 5px 10px; font-size: 12px; color: var(--muted); white-space: nowrap;
+}
+.tool-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .hint { font-size: 11px; color: var(--dim); }
 .send-btn, .stop-btn {
   border: 0; border-radius: 9px; padding: 7px 18px; font-weight: 600; font-size: 13px;
@@ -182,6 +188,40 @@ select:focus { outline: none; border-color: var(--accent); }
 .stop-btn { background: var(--panel-2); border: 1px solid var(--line); color: var(--text); }
 .stop-btn:hover { border-color: var(--danger); color: var(--danger); }
 .foot-note { text-align: center; font-size: 11px; color: var(--dim); margin-top: 8px; }
+
+/* 附件预览与消息内附件 */
+.attach-preview { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.attach-chip {
+  position: relative; display: flex; align-items: center; gap: 8px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px;
+  padding: 6px 10px; max-width: 220px; font-size: 12px;
+}
+.attach-chip img { width: 34px; height: 34px; object-fit: cover; border-radius: 5px; }
+.attach-chip .fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.attach-chip .rm {
+  border: 0; background: transparent; color: var(--dim); font-size: 15px; padding: 0 2px; line-height: 1;
+}
+.attach-chip .rm:hover { color: var(--danger); }
+
+.msg .attachments { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.msg .att-image { display: inline-block; max-width: 300px; }
+.msg .att-image img {
+  max-width: 100%; max-height: 260px; border-radius: 10px; border: 1px solid var(--line); cursor: zoom-in; display: block;
+}
+.msg .att-file {
+  display: inline-flex; align-items: center; gap: 8px; text-decoration: none;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 9px;
+  padding: 7px 12px; color: var(--text); font-size: 12px;
+}
+.msg .att-file:hover { border-color: var(--accent); }
+.msg .att-file .fi { font-size: 16px; }
+
+/* 图片放大 */
+.lightbox {
+  position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.86);
+  display: flex; align-items: center; justify-content: center; cursor: zoom-out;
+}
+.lightbox img { max-width: 94vw; max-height: 94vh; border-radius: 8px; }
 
 /* ---------------- toast ---------------- */
 .toast-wrap { position: fixed; right: 20px; bottom: 20px; display: flex; flex-direction: column; gap: 8px; z-index: 50; }

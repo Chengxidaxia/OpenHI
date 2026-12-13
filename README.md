@@ -84,6 +84,25 @@ API Key           sk-oh-xxxx...
 
 未实现的端点（`/v1/audio/*`、`/v1/images/*`、`/v1/files*`、`/v1/batches*`、`/v1/fine_tuning*`、`/v1/assistants*`、`/v1/threads*`、`/v1/vector_stores*`）会返回明确的 `unsupported_endpoint`，而不是笼统 404。
 
+### 多模态输入
+
+图片和文件会从请求里抽出来，随消息一起出现在值守台上：图片显示缩略图（点击看大图），文件显示可下载的卡片。
+
+| 协议 | 图片 | 文件 |
+|---|---|---|
+| Ollama `/api/chat` | `messages[].images`（裸 base64 数组） | — |
+| Ollama `/api/generate` | 顶层 `images` | — |
+| OpenAI `/v1/chat/completions` | `content[].image_url`（data URL 或 http URL） | `content[].file`（`file_data` / `url`） |
+| OpenAI `/v1/responses` | `input_image` | `input_file`（`file_data`） |
+| Anthropic `/v1/messages` | `image` block（base64 / url） | `document` block（base64 / text / url） |
+
+几点约束：
+
+- 附件以 data URL 跟着 prompt 落进 SQLite，**单件超过 8MB 只保留名称/类型/大小，内容不入库**，面板会标成「内容未保留」
+- `file_id`（需要 `/v1/files` 上传接口）不支持，只有内联的 `file_data` 能识别
+- 正文只保留文本，图片/文件不会在正文里留下 `[图片]` 这类占位符——它们由附件区单独呈现；队列摘要里则会带上标记，方便一眼看出这条请求带了什么
+- `prompt_tokens` 里图片按 780 折算，文件按 base64 长度粗估（封顶 4096），与真实服务商同一量级
+
 ## 接入方式
 
 ### Ollama
@@ -156,6 +175,8 @@ msg = client.messages.create(
 ## 值守台
 
 左侧是待答队列。点一条，中间会显示完整的对话上下文、system 提示、工具清单和请求参数（含来源密钥）。
+
+**system 消息单独成条**：不管它来自 OpenAI 的 `system` 角色消息，还是 Anthropic / Ollama 的顶层 `system` 字段，都会以琥珀色气泡显示在最上方；两者同时存在时只显示消息本身，不会重复。右侧检查器里也常驻一块「System 提示」，方便随时对照。
 
 **写回答 → 发送**。系统按模型该有的节奏把字吐出去：先等一段首 token 延迟，然后一小块一小块地流，句子结束会顿一下，停顿时长随标点变化。客户端看到的和真实推理服务没有区别。
 

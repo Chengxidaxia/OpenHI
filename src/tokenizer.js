@@ -53,8 +53,20 @@ function countPrompt(messages = [], tools = [], extra = '') {
         if (!part) continue;
         if (typeof part === 'string') n += count(part);
         else if (part.type === 'text') n += count(part.text || '');
-        else if (part.type === 'image_url' || part.type === 'image') n += 780; // 图像折算
-        else if (part.text) n += count(part.text);
+        else if (part.type === 'image_url' || part.type === 'image' || part.type === 'input_image') n += 780; // 图像折算
+        else if ((part.type === 'file' || part.type === 'input_file') && (part.file?.file_data || part.data)) {
+          // 文件按内容量级折算：base64 太长，按 4 字符 ≈ 1 token 粗估，封顶避免异常大文件
+          const d = part.file?.file_data || part.file?.data || part.data || '';
+          n += Math.min(4096, Math.ceil(String(d).length / 4));
+        } else if (part.text) n += count(part.text);
+      }
+    }
+    // 协议层归一化后可能把 blocks 收进 attachments（content 已是纯文本）
+    if (msg && Array.isArray(msg.attachments)) {
+      for (const a of msg.attachments) {
+        if (!a || !a.data) continue;
+        if (a.kind === 'image') n += 780;
+        else n += Math.min(4096, Math.ceil(String(a.data).length / 4));
       }
     }
     if (msg && Array.isArray(msg.tool_calls)) {

@@ -74,6 +74,12 @@ function previewOf(prompt) {
     else if (Array.isArray(c)) text = c.map((p) => (typeof p === 'string' ? p : p?.text || '')).join(' ');
     else text = JSON.stringify(c || '');
   }
+  // 附件不进正文，摘要里单独补上标记，否则"只发了一张图"的请求看起来是空的
+  const atts = Array.isArray(lastUser?.attachments) ? lastUser.attachments : [];
+  if (atts.length) {
+    const marks = atts.map((a) => (a && a.kind === 'image' ? '[图片]' : `[文件: ${(a && a.name) || 'file'}]`)).join(' ');
+    text = text ? text + ' ' + marks : marks;
+  }
   return text.replace(/\s+/g, ' ').trim().slice(0, 200);
 }
 

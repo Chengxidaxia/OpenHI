@@ -4,7 +4,7 @@ const { q } = require('../db');
 const queue = require('../queue');
 const tok = require('../tokenizer');
 const { embed } = require('../embedding');
-const { now, iso, randi, rand, sendJson, Ndjson, readJson, sleep } = require('../util');
+const { now, iso, randi, rand, sendJson, Ndjson, readJson, sleep, imageAttachment } = require('../util');
 
 const VERSION = '0.5.7';
 
@@ -148,7 +148,8 @@ function normalizeChat(body) {
       content: typeof m.content === 'string' ? m.content : normalizeBlocks(m.content),
       tool_calls: m.tool_calls || null,
       tool_name: m.tool_name || null,
-      images: m.images || null,
+      // Ollama 的 images 是裸 base64 数组，统一成 attachments 后不再重复存一份
+      attachments: (Array.isArray(m.images) ? m.images : []).map(imageAttachment).filter(Boolean),
       name: m.name || null,
     })),
     tools: Array.isArray(body.tools) ? body.tools : [],
@@ -339,8 +340,10 @@ async function handleGenerate(req, res, body) {
   const promptText = body.prompt ?? '';
 
   // raw=true 表示不做模板包装；我们统一下发到面板，留给值守人判断
+  // /api/generate 的 images 在顶层，和 chat 一样转成附件
+  const genImages = (Array.isArray(body.images) ? body.images : []).map(imageAttachment).filter(Boolean);
   const prompt = {
-    messages: [{ role: 'user', content: raw ? promptText : String(promptText) }],
+    messages: [{ role: 'user', content: raw ? promptText : String(promptText), attachments: genImages }],
     system: body.system || '',
     template: body.template || '',
     suffix: body.suffix || '',

@@ -16,6 +16,7 @@ const S = {
   model: '',
   streaming: false,
   abort: null,
+  attachments: [],   // 待发送附件 { kind, mime, name, data, size }
 };
 
 /* ------------------------------ 存储 ------------------------------ */
@@ -84,6 +85,73 @@ function md(src) {
   return s;
 }
 
+/* ------------------------------ 附件 ------------------------------ */
+function readAsDataURL(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve({ name: file.name, mime: file.type || '', size: file.size, data: r.result });
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+}
+
+async function addFiles(fileList, kind) {
+  const files = [...fileList];
+  if (!files.length) return;
+  for (const f of files) {
+    const r = await readAsDataURL(f);
+    S.attachments.push({
+      kind: kind === 'image' || (r.mime || '').startsWith('image/') ? 'image' : 'file',
+      mime: r.mime || 'application/octet-stream',
+      name: r.name,
+      size: r.size,
+      data: r.data,
+    });
+  }
+  renderAttachPreview();
+}
+
+function renderAttachPreview() {
+  const el = $('#attachPreview');
+  if (!S.attachments.length) { el.hidden = true; el.innerHTML = ''; return; }
+  el.hidden = false;
+  el.innerHTML = S.attachments
+    .map((a, i) => {
+      const thumb = a.kind === 'image' ? `<img src="${a.data}" alt="">` : '<span style="font-size:20px">📄</span>';
+      const label = a.kind === 'image' ? (a.name || '图片') : a.name;
+      return `<div class="attach-chip" data-i="${i}">${thumb}<span class="fname" title="${esc(a.name)}">${esc(label)}</span><button class="rm" title="移除">×</button></div>`;
+    })
+    .join('');
+  $$('.attach-chip .rm', el).forEach((b) =>
+    b.addEventListener('click', () => {
+      const i = Number(b.closest('.attach-chip').dataset.i);
+      S.attachments.splice(i, 1);
+      renderAttachPreview();
+    })
+  );
+}
+
+function renderAttachments(list) {
+  if (!list || !list.length) return '';
+  return `<div class="attachments">${list
+    .map((a) => {
+      if (!a || !a.data) return '';
+      if (a.kind === 'image') {
+        return `<span class="att-image"><img src="${a.data}" alt="${esc(a.name || '图片')}" data-zoom="${esc(a.data)}"></span>`;
+      }
+      return `<a class="att-file" href="${a.data}" download="${esc(a.name || 'file')}" title="${esc(a.name || 'file')}"><span class="fi">📄</span><span>${esc(a.name || 'file')}</span></a>`;
+    })
+    .join('')}</div>`;
+}
+
+function openLightbox(src) {
+  const box = document.createElement('div');
+  box.className = 'lightbox';
+  box.innerHTML = `<img src="${src}" alt="预览">`;
+  box.addEventListener('click', () => box.remove());
+  document.body.appendChild(box);
+}
+
 function renderMessages() {
   const box = $('#messages');
   const c = active();
@@ -108,11 +176,12 @@ function renderMessages() {
         ? '<div class="pending-note"><span class="spin"></span>已送达值守队列，等待真人作答…</div>'
         : md(m.content || '');
       const cursor = m.streaming ? '<span class="cursor"></span>' : '';
+      const attachments = renderAttachments(m.attachments);
       return `<div class="msg ${m.role}">
         <div class="avatar">${m.role === 'user' ? '你' : 'AI'}</div>
         <div class="body">
           <div class="role">${m.role === 'user' ? '你' : esc(m.model || 'OpenHuman')}</div>
-          ${reasoning}<div class="content">${pending}${cursor}</div>
+          ${reasoning}<div class="content">${pending}${cursor}</div>${attachments}
         </div>
       </div>`;
     })
@@ -175,18 +244,30 @@ function setStreaming(on) {
 }
 
 async function send(text) {
-  if (S.streaming || !text.trim()) return;
+  if (S.streaming || (!text.trim() && !S.attachments.length)) return;
   let c = active();
   if (!c) c = newConv();
   const model = S.model || $('#modelSel').value;
-  c.msgs.push({ role: 'user', content: text });
+  const atts = S.attachments.slice();
+  // 构造 OpenAI 多模态 blocks 并留存，重发/切换会话时不丢附件
+  const blocks = [{ type: 'text', text }];
+  for (const a of atts) {
+    if (a.kind === 'image') blocks.push({ type: 'image_url', image_url: { url: a.data } });
+    else blocks.push({ type: 'file', file: { filename: a.name || 'file', file_data: a.data } });
+  }
+  c.msgs.push({ role: 'user', content: text, attachments: atts, blocks: atts.length ? blocks : null });
   const reply = { role: 'assistant', content: '', reasoning: '', model, pending: true, streaming: false };
   c.msgs.push(reply);
-  if (c.msgs.length === 2) c.title = text.slice(0, 24).replace(/\s+/g, ' ');
+  if (c.msgs.length === 2) {
+    const seed = text.trim() || (atts[0] && atts[0].name) || '新对话';
+    c.title = seed.slice(0, 24).replace(/\s+/g, ' ');
+  }
   save();
   renderConvs();
   renderMessages();
   $('#input').value = '';
+  S.attachments = [];
+  renderAttachPreview();
   autoHeight();
 
   setStreaming(true);
@@ -196,7 +277,21 @@ async function send(text) {
   try {
     const messages = c.msgs
       .filter((m) => !m.pending && !(m.role === 'assistant' && m === reply))
-      .map((m) => ({ role: m.role, content: m.content }));
+      .map((m) => {
+        // 已有原始 blocks（如历史会话）直接复用
+        if (Array.isArray(m.blocks)) return { role: m.role, content: m.blocks };
+        // 有附件则重建为 OpenAI 多模态 content blocks
+        if (Array.isArray(m.attachments) && m.attachments.length) {
+          const parts = [{ type: 'text', text: m.content || '' }];
+          for (const a of m.attachments) {
+            if (!a || !a.data) continue;
+            if (a.kind === 'image') parts.push({ type: 'image_url', image_url: { url: a.data } });
+            else parts.push({ type: 'file', file: { filename: a.name || 'file', file_data: a.data } });
+          }
+          return { role: m.role, content: parts };
+        }
+        return { role: m.role, content: m.content };
+      });
     const res = await fetch(BASE + '/chat/api/chat', {
       method: 'POST',
       signal: ctrl.signal,
@@ -287,6 +382,21 @@ function bind() {
     if (del) { e.stopPropagation(); delConv(del.dataset.del); return; }
     const item = e.target.closest('.conv-item');
     if (item) { S.activeId = item.dataset.id; save(); renderConvs(); renderMessages(); }
+  });
+
+  $('#imgBtn').addEventListener('click', () => $('#imgInput').click());
+  $('#fileBtn').addEventListener('click', () => $('#fileInput').click());
+  $('#imgInput').addEventListener('change', (e) => {
+    addFiles(e.target.files, 'image').catch((err) => toast('读取图片失败：' + err.message, 'err'));
+    e.target.value = '';
+  });
+  $('#fileInput').addEventListener('change', (e) => {
+    addFiles(e.target.files, 'file').catch((err) => toast('读取文件失败：' + err.message, 'err'));
+    e.target.value = '';
+  });
+  $('#messages').addEventListener('click', (e) => {
+    const z = e.target.closest('[data-zoom]');
+    if (z) openLightbox(z.dataset.zoom);
   });
 
   const input = $('#input');

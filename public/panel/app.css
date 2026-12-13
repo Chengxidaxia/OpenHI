@@ -239,6 +239,29 @@ main {
 .msg.assistant .msg-body { background: #12101c; border-color: #241f38; }
 .msg.tool .msg-body { font-family: var(--mono); font-size: 12px; background: #0b1613; border-color: #14302a; }
 
+/* 消息附件 */
+.att-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 2px; }
+.att-item {
+  border: 1px solid var(--line); border-radius: 8px; background: var(--panel);
+  padding: 6px; text-decoration: none; color: var(--txt); display: inline-flex;
+}
+.att-img { flex-direction: column; gap: 5px; cursor: zoom-in; max-width: 240px; }
+.att-img img { max-width: 226px; max-height: 170px; border-radius: 5px; display: block; }
+.att-img figcaption { font-size: 10px; color: var(--txt-3); text-align: center; }
+.att-file { align-items: center; gap: 8px; }
+.att-file:hover { border-color: var(--acc); }
+.att-cut { border-style: dashed; opacity: .75; }
+.att-file-ico { font-size: 17px; }
+.att-file-meta { display: flex; flex-direction: column; max-width: 180px; }
+.att-file-meta b { font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.att-file-meta small { font-size: 9.5px; color: var(--txt-3); }
+.lightbox {
+  position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.86);
+  display: flex; align-items: center; justify-content: center; cursor: zoom-out;
+}
+.lightbox img { max-width: 94vw; max-height: 94vh; border-radius: 8px; }
+html[data-theme="light"] .att-item { background: #fff; }
+
 .msg-live { border-style: dashed; border-color: var(--acc-dim); }
 .caret {
   display: inline-block; width: 7px; height: 15px; background: var(--acc); vertical-align: -2px;

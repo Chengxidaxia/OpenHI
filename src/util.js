@@ -175,6 +175,78 @@ function safeJson(text, fallback = null) {
   }
 }
 
+/* ---------------------------- 附件（图片 / 文件） ---------------------------- */
+// 统一结构：{ kind: 'image'|'file', mime, name, data, size, truncated? }
+// data 为 data: URL 或普通 http(s) URL，前端可直接放进 img.src / a.href
+// 附件会随 prompt 一起落到 SQLite，所以设上限：超过就只留元数据，内容不落库
+
+const MAX_ATTACH_BYTES = 8 * 1024 * 1024;
+
+function limitAttachment(a) {
+  if (!a) return null;
+  if (a.size != null && a.size > MAX_ATTACH_BYTES) {
+    return { kind: a.kind, mime: a.mime, name: a.name, size: a.size, data: '', truncated: true };
+  }
+  return a;
+}
+
+function dataUrlOf(value, mime = 'application/octet-stream') {
+  if (value == null) return '';
+  const s = String(value);
+  if (!s) return '';
+  if (/^(data:|https?:\/\/|blob:|\/)/i.test(s)) return s;
+  // Ollama 的 images 是裸 base64
+  return 'data:' + mime + ';base64,' + s;
+}
+
+function mimeOfDataUrl(s) {
+  const m = /^data:([^;,]+)/.exec(String(s || ''));
+  return m ? m[1] : '';
+}
+
+function guessImageMime(s) {
+  const m = mimeOfDataUrl(s);
+  if (m) return m;
+  if (/\.jpe?g(\?|$)/i.test(String(s))) return 'image/jpeg';
+  if (/\.png(\?|$)/i.test(String(s))) return 'image/png';
+  if (/\.gif(\?|$)/i.test(String(s))) return 'image/gif';
+  if (/\.webp(\?|$)/i.test(String(s))) return 'image/webp';
+  return 'image/png';
+}
+
+/** 估算 data URL 解码后的字节数，仅用于面板显示 */
+function dataSize(s) {
+  const str = String(s || '');
+  const i = str.indexOf(',');
+  if (!str.startsWith('data:') || i < 0) return null;
+  const b64 = str.slice(i + 1);
+  return Math.floor((b64.length * 3) / 4 - (b64.endsWith('==') ? 2 : b64.endsWith('=') ? 1 : 0));
+}
+
+function imageAttachment(value) {
+  const data = dataUrlOf(value, 'image/png');
+  return limitAttachment(data ? { kind: 'image', mime: guessImageMime(data), name: '', data, size: dataSize(data) } : null);
+}
+
+function fileAttachment(value, name = 'file', mime = '') {
+  const data = dataUrlOf(value, mime || 'application/octet-stream');
+  if (!data) return null;
+  return limitAttachment({
+    kind: 'file',
+    mime: mime || mimeOfDataUrl(data) || 'application/octet-stream',
+    name: String(name || 'file'),
+    data,
+    size: dataSize(data),
+  });
+}
+
+function formatSize(bytes) {
+  if (bytes == null) return '';
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / 1024 / 1024).toFixed(1) + ' MB';
+}
+
 module.exports = {
   uid,
   now,
@@ -194,4 +266,11 @@ module.exports = {
   beijingStamp,
   shortTime,
   safeJson,
+  dataUrlOf,
+  mimeOfDataUrl,
+  guessImageMime,
+  dataSize,
+  imageAttachment,
+  fileAttachment,
+  formatSize,
 };

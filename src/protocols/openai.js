@@ -4,7 +4,7 @@ const { q } = require('../db');
 const queue = require('../queue');
 const tok = require('../tokenizer');
 const { embed } = require('../embedding');
-const { now, sendJson, Sse, readJson, rand, randi } = require('../util');
+const { now, sendJson, Sse, readJson, rand, randi, imageAttachment, fileAttachment } = require('../util');
 
 const fingerprint = 'fp_' + crypto.createHash('sha256').update('openhuman').digest('hex').slice(0, 10);
 
@@ -18,15 +18,41 @@ function normalizePart(p) {
   if (typeof p === 'string') return { type: 'text', text: p };
   if (!p) return { type: 'text', text: '' };
   if (p.type === 'text' || p.type === 'input_text') return { type: 'text', text: p.text || '' };
-  if (p.type === 'image_url' || p.type === 'input_image') return { type: 'image', text: '[image]' };
-  if (p.type === 'file' || p.type === 'input_file') return { type: 'text', text: '[file]' };
+  if (p.type === 'image_url' || p.type === 'input_image') {
+    const url = typeof p.image_url === 'string' ? p.image_url : p.image_url?.url || p.data || '';
+    const a = imageAttachment(url);
+    return { type: 'image', text: '[图片]', attachment: a };
+  }
+  if (p.type === 'file' || p.type === 'input_file') {
+    const f = p.file || p;
+    const a = fileAttachment(f.file_data || f.data || f.url || '', f.filename || f.name || 'file', f.format || f.mime_type || f.mime || '');
+    return { type: 'file', text: `[文件: ${f.filename || f.name || 'file'}]`, attachment: a };
+  }
   return { type: 'text', text: p.text || '' };
+}
+
+/** 只取纯文本视图：图片/文件不进正文，由 attachments 单独承载 */
+function partText(p) {
+  if (typeof p === 'string') return p;
+  if (!p) return '';
+  if (p.type === 'text' || p.type === 'input_text') return p.text || '';
+  if (p.type === 'image_url' || p.type === 'input_image') return '';
+  if (p.type === 'file' || p.type === 'input_file') return '';
+  return p.text || '';
 }
 
 function textOf(content) {
   if (typeof content === 'string') return content;
-  if (Array.isArray(content)) return content.map((p) => normalizePart(p).text).join('\n');
+  if (Array.isArray(content)) return content.map(partText).filter(Boolean).join('\n');
   return String(content ?? '');
+}
+
+/** 提取消息里的结构化附件（图片 / 文件），供值守台渲染 */
+function attachmentsOf(content) {
+  if (!Array.isArray(content)) return [];
+  return content
+    .map((p) => (p && typeof p === 'object' ? normalizePart(p).attachment : null))
+    .filter(Boolean);
 }
 
 function normalizeMessages(messages = []) {
@@ -35,6 +61,8 @@ function normalizeMessages(messages = []) {
     return {
       role: m.role || 'user',
       content: textOf(m.content),
+      // 附件单独抽出来，原始 base64 不再重复存一份
+      attachments: attachmentsOf(m.content),
       name: m.name || null,
       tool_calls: m.tool_calls || null,
       tool_call_id: m.tool_call_id || null,
@@ -397,7 +425,8 @@ function responsesInputToMessages(body) {
       }
       if (item.type === 'message' || item.role) {
         const role = item.role === 'developer' ? 'system' : item.role || 'user';
-        out.push({ role, content: textOf(item.content) });
+        // 保留原始 content 数组，input_image / input_file 才不会在归一化时丢掉
+        out.push({ role, content: Array.isArray(item.content) ? item.content : textOf(item.content) });
       } else if (item.type === 'function_call_output') {
         out.push({ role: 'tool', content: String(item.output ?? ''), tool_call_id: item.call_id || '' });
       } else if (item.type === 'function_call') {

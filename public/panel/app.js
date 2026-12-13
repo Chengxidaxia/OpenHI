@@ -310,6 +310,30 @@ function contentText(c) {
   return String(c);
 }
 
+/** 渲染消息附件：图片缩略图（点击放大）、文件下载卡片 */
+function renderAttachments(list) {
+  if (!Array.isArray(list) || !list.length) return '';
+  return `<div class="att-row">${list
+    .map((a) => {
+      if (!a) return '';
+      if (a.truncated) {
+        // 超过落库上限的附件只留元数据
+        return `<span class="att-item att-file att-cut" title="超过 8MB，内容未落库"><span class="att-file-ico">⚠</span><span class="att-file-meta"><b>${esc(
+          a.name || (a.kind === 'image' ? '图片' : 'file')
+        )}</b><small>${esc(a.mime || '')}${a.size ? ' · ' + (a.size / 1024 / 1024).toFixed(1) + 'MB' : ''} · 内容未保留</small></span></span>`;
+      }
+      if (!a.data) return '';
+      if (a.kind === 'image') {
+        const mime = a.mime || 'image/png';
+        const sz = a.size != null ? ` · ${(a.size / 1024).toFixed(0)}KB` : '';
+        return `<figure class="att-item att-img" title="点击查看大图"><img src="${esc(a.data)}" alt="附件图片" data-zoom="${esc(a.data)}"><figcaption>图片 · ${esc(mime)}${sz}</figcaption></figure>`;
+      }
+      const sz = a.size != null ? ` · ${(a.size / 1024).toFixed(0)}KB` : '';
+      return `<a class="att-item att-file" href="${esc(a.data)}" download="${esc(a.name || 'file')}" title="下载文件"><span class="att-file-ico">📄</span><span class="att-file-meta"><b>${esc(a.name || 'file')}</b><small>${esc(a.mime || 'file')}${sz}</small></span></a>`;
+    })
+    .join('')}</div>`;
+}
+
 function renderThread(d) {
   const p = d.prompt || {};
   const msgs = p.messages || [];
@@ -317,7 +341,10 @@ function renderThread(d) {
   const box = $('#thread');
   const parts = [];
 
-  if (p.system) {
+  // system 消息逐条显示（可能来自 messages 数组，也可能是顶层 p.system）
+  // 顶层 p.system 是 messages 里 system 消息的拼接，两者都在时只显示消息本身，避免重复
+  const sysInMessages = msgs.filter((m) => m.role === 'system');
+  if (p.system && !sysInMessages.length) {
     parts.push(`
       <div class="msg system">
         <div class="msg-head"><span class="msg-role system">system</span></div>
@@ -326,7 +353,6 @@ function renderThread(d) {
   }
 
   for (const m of msgs) {
-    if (m.role === 'system' && p.system) continue;
     const body = contentText(m.content);
     const toolCalls = m.tool_calls || [];
     parts.push(`
@@ -337,6 +363,12 @@ function renderThread(d) {
           ${m.tool_call_id ? `<span class="mono">${esc(m.tool_call_id)}</span>` : ''}
         </div>
         ${body ? `<div class="msg-body">${esc(body)}</div>` : ''}
+        ${renderAttachments(
+          m.attachments ||
+            (Array.isArray(m.images)
+              ? m.images.map((d) => ({ kind: 'image', mime: 'image/png', data: String(d).startsWith('data:') ? d : 'data:image/png;base64,' + d }))
+              : null)
+        )}
         ${
           toolCalls.length
             ? `<div class="tool-chip-row">${toolCalls
@@ -480,7 +512,7 @@ function renderInspector(d, prev) {
       <div class="kv"><span>占比</span><span>${(((d.promptTokens || 0) / (m.context || 32768)) * 100).toFixed(1)}%</span></div>
     </div>
     ${
-      running && p.system
+      p.system
         ? `<div class="insp-sec"><h4>System 提示</h4><div class="persona">${esc(p.system)}</div></div>`
         : ''
     }`;
@@ -774,6 +806,17 @@ function connect() {
 /* -------------------------------- 绑定 --------------------------------- */
 
 function bindEvents() {
+  // 点击附件图片放大
+  document.addEventListener('click', (e) => {
+    const z = e.target.closest('[data-zoom]');
+    if (!z) return;
+    const box = document.createElement('div');
+    box.className = 'lightbox';
+    box.innerHTML = `<img src="${z.dataset.zoom}" alt="附件预览">`;
+    box.addEventListener('click', () => box.remove());
+    document.body.appendChild(box);
+  });
+
   $('#loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     const token = $('#tokenInput').value.trim();
