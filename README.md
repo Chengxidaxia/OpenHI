@@ -327,9 +327,19 @@ tab 始终可切。模型没声明 `thinking` 能力时，「思考」会弱化�
 
 ## 对公网发布（frp）
 
-服务本身不提供 TLS，**不要直接把 11434 暴露到公网**。推荐 frp 的 HTTPS 模式：证书在 frps 上出，本机不用装 nginx。
+服务本身不提供 TLS，**不要直接把 11434 暴露到公网**。
 
-`frps.toml`（公网服务器）：
+### 选哪种 frp 代理类型
+
+| 类型 | 需要域名 | TLS | 真实客户端 IP | 适用 |
+|---|---|---|---|---|
+| `tcp` | 否 | 无 | **拿不到** | 临时调试、没有域名 |
+| `http` | 是 | 无（明文） | 有 | frps 前面还有一层 nginx/Caddy 做 TLS |
+| **`https` + `https2http`** | 是 | **有**（证书放本机 frpc） | 有 | **推荐**，不用额外装 nginx |
+
+`http` / `https` 类型会自动给请求加 `X-Forwarded-For`（frp 服务端用 Go 的 `SetXForwarded()`，把真实 IP **追加**在客户端自带值的后面）；`tcp` 类型是裸端口转发，没有 HTTP 层，什么都加不了。
+
+### frps.toml（公网服务器）
 
 ```toml
 bindPort = 7000
@@ -338,7 +348,9 @@ auth.method = "token"
 auth.token = "换一个强口令"   # 不设这个，任何人都能往你的 frps 注册隧道
 ```
 
-`frpc.toml`（跑 OpenHuman 的机器）：**指向 11435，不要指向 11434**。
+### frpc.toml（跑 OpenHuman 的机器）
+
+**指向 11435，不要指向 11434。**
 
 ```toml
 serverAddr = "你的公网 IP"
@@ -369,13 +381,28 @@ hostHeaderRewrite = "127.0.0.1"
 { "server": { "trustProxy": true } }
 ```
 
-| 配置 | 为什么 |
-|---|---|
-| `trustProxy: true` | 从 `X-Forwarded-For` 取真实客户端 IP。只信任来自本机的代理头，客户端直连伪造无效 |
+`trustProxy` 打开后，服务从 `X-Forwarded-For` 取真实客户端 IP，而且**只取最右边那一条**——frp 会把真实 IP 追加在客户端自带值的后面，取最左边等于信任客户端伪造的值。同时只信任来自本机（loopback）的代理头，外网直连伪造无效。
 
 如果坚持把 **11434** 直接暴露出去，那就还得加：`authMode: strict`（否则匿名请求直接进队列）、`panel.localOnly: true`（挡掉值守台）、`chat.enabled: false`（否则陌生人能消耗值守人的时间）。所以更推荐用 11435。
 
-**用 TCP 模式（`type = "tcp"`）的话**，frp 不透传 `X-Forwarded-For`，服务看到的来源永远是 127.0.0.1——按 IP 限流会退化成所有人共用一个桶（一个人打满，其他人全 429）。这种情况只能靠密钥的 rpm 限流。
+### 只有 IP 没有域名？
+
+用 `tcp` 类型：
+
+```toml
+[[proxies]]
+name = "openhuman-api"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 11435
+remotePort = 18443
+```
+
+客户端填 `http://你的公网IP:18443/v1`。代价：
+
+- **明文传输**，密钥和对话内容在公网上裸奔
+- 拿不到真实客户端 IP，所有请求在面板里都显示 127.0.0.1，按 IP 限流失效（只能靠密钥的 rpm 限流）
+- 公网端口会被扫描，务必给密钥设 rpm 上限
 
 改了 `launcher` 之外的配置不用重启，面板里保存即生效；`host` 和 `port` 需要重启。
 

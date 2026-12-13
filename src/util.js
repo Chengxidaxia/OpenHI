@@ -335,10 +335,14 @@ function clientIp(req) {
   } catch {}
   if (trust && isLoopback(sock)) {
     const xff = req.headers['x-forwarded-for'];
-    const first = String(Array.isArray(xff) ? xff[0] : xff || '')
-      .split(',')[0]
-      .trim();
-    if (first) return first;
+    const raw = String(Array.isArray(xff) ? xff[0] : xff || '');
+    // 取最右边那条：frp / nginx 都是把真实 IP 追加到客户端自带的值后面
+    // （XFF: "<客户端可能伪造的>, <代理看到的真实 IP>"），取第一个等于信任伪造值
+    const parts = raw
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (parts.length) return parts[parts.length - 1];
     const real = req.headers['x-real-ip'];
     if (real) return String(real).trim();
   }
