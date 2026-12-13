@@ -32,7 +32,7 @@ try { $pkg = Get-Content -LiteralPath (Join-Path $root 'package.json') -Raw -Enc
 $version = '0.0.0'
 if ($pkg -and $pkg.version) { $version = $pkg.version }
 
-if (-not $OutDir) { $OutDir = Join-Path $root 'dist' }
+if (-not $OutDir) { $OutDir = $root }
 if (-not (Test-Path -LiteralPath $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Force | Out-Null }
 
 $staging = Join-Path ([System.IO.Path]::GetTempPath()) ("oh-pack-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -91,7 +91,7 @@ Say ''
 Say '排除项（永远不进包）：' White
 Say '  - data\        数据库 + config.json（含面板令牌、API Key、全部对话记录）' DarkGray
 Say '  - .workbuddy\  项目记忆与 AI 会话数据' DarkGray
-Say '  - .git\  node_modules\  *.7z  *.zip  dist\' DarkGray
+Say '  - .git\  node_modules\  *.7z  *.zip' DarkGray
 
 # ---------------------------------------------------------------- 3. 安全检查
 

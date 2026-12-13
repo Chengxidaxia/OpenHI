@@ -16,7 +16,6 @@ node_modules/
 *.log
 .DS_Store
 Thumbs.db
-dist/
 
 # 本地临时文件
 .tmp/
