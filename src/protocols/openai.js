@@ -4,7 +4,7 @@ const { q } = require('../db');
 const queue = require('../queue');
 const tok = require('../tokenizer');
 const { embed } = require('../embedding');
-const { now, sendJson, Sse, readJson, rand, randi, imageAttachment, fileAttachment, clientIp } = require('../util');
+const { now, sendJson, Sse, readJson, rand, randi, imageAttachment, fileAttachment, clientIp, jsonHolder } = require('../util');
 
 const fingerprint = 'fp_' + crypto.createHash('sha256').update('openhuman').digest('hex').slice(0, 10);
 
@@ -199,10 +199,16 @@ async function handleChat(req, res, ctx, body) {
   const tier = body.service_tier || 'default';
 
   if (!stream) {
+    const holder = jsonHolder(res, { 'x-request-id': id, 'request-id': id });
     let last = null;
     for await (const ev of session.stream()) {
+      if (ev.type === 'keepalive') { holder.pad(); continue; }
       if (ev.type === 'done') last = ev;
-      if (ev.type === 'error') return sendJson(res, errorBody(ev.message, 'server_error', ev.code), 500);
+      if (ev.type === 'error') {
+        const eb = errorBody(ev.message, 'server_error', ev.code);
+        if (!holder.end(eb)) return sendJson(res, eb, 500);
+        return;
+      }
     }
     const choices = [];
     for (let i = 0; i < n; i++) {
@@ -234,7 +240,8 @@ async function handleChat(req, res, ctx, body) {
       usage: usageOf(session, promptTokens, n),
     };
     if (body.store && body.metadata) payload.metadata = body.metadata;
-    return sendJson(res, payload, 200, { 'x-request-id': id, 'request-id': id });
+    if (!holder.end(payload)) return sendJson(res, payload, 200, { 'x-request-id': id, 'request-id': id });
+    return;
   }
 
   const sse = new Sse(res);
@@ -348,13 +355,19 @@ async function handleCompletions(req, res, ctx, body) {
   const pt = session.request.prompt_tokens || 0;
 
   if (!stream) {
+    const holder = jsonHolder(res, { 'x-request-id': id, 'request-id': id });
     let last = null;
     for await (const ev of session.stream()) {
+      if (ev.type === 'keepalive') { holder.pad(); continue; }
       if (ev.type === 'done') last = ev;
-      if (ev.type === 'error') return sendJson(res, errorBody(ev.message), 500);
+      if (ev.type === 'error') {
+        const eb = errorBody(ev.message);
+        if (!holder.end(eb)) return sendJson(res, eb, 500);
+        return;
+      }
     }
     const text = (echo ? promptText : '') + (last?.content || '');
-    return sendJson(res, {
+    const cmplPayload = {
       id,
       object: 'text_completion',
       created,
@@ -369,7 +382,9 @@ async function handleCompletions(req, res, ctx, body) {
         },
       ],
       usage: usageOf(session, pt),
-    });
+    };
+    if (!holder.end(cmplPayload)) return sendJson(res, cmplPayload, 200, { 'x-request-id': id, 'request-id': id });
+    return;
   }
 
   const sse = new Sse(res);

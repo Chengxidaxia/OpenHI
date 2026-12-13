@@ -349,6 +349,35 @@ function clientIp(req) {
   return sock || 'unknown';
 }
 
+/* ---------------------------- 非流式占位写入器 ---------------------------- */
+
+/**
+ * 非流式请求要等答案写完才返回，人工作答可能要几分钟，这段时间一个字节都不发，
+ * 任何带空闲超时的客户端都会断。这里在收到保活事件时先发响应头，再往连接里写
+ * 一个空格——JSON 允许前导空白，客户端最后 json.loads / JSON.parse 照样能解析。
+ *
+ * 注意：它只对"空闲超时"有效，救不了 curl -m 60 这种总时长限制。
+ */
+function jsonHolder(res, headers = {}) {
+  let started = false;
+  return {
+    started: () => started,
+    pad() {
+      if (!started) {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', ...headers });
+        started = true;
+      }
+      res.write(' ');
+    },
+    /** 已经发过头就直接收尾，返回 true；没发过返回 false，交给调用方走 sendJson */
+    end(obj) {
+      if (!started) return false;
+      res.end(JSON.stringify(obj));
+      return true;
+    },
+  };
+}
+
 module.exports = {
   uid,
   now,
@@ -375,6 +404,7 @@ module.exports = {
   imageAttachment,
   fileAttachment,
   formatSize,
+  jsonHolder,
   clientIp,
   isLoopback,
 };

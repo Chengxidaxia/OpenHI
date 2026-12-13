@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const { q } = require('../db');
 const queue = require('../queue');
 const tok = require('../tokenizer');
-const { now, sendJson, Sse, readJson, rand, imageAttachment, fileAttachment, clientIp } = require('../util');
+const { now, sendJson, Sse, readJson, rand, imageAttachment, fileAttachment, clientIp, jsonHolder } = require('../util');
 
 const msgId = () => 'msg_' + crypto.randomBytes(16).toString('hex').slice(0, 24);
 const toolId = () => 'toolu_' + crypto.randomBytes(16).toString('hex').slice(0, 24);
@@ -165,10 +165,16 @@ async function handleMessages(req, res, body) {
   };
 
   if (!stream) {
+    const holder = jsonHolder(res);
     let last = null;
     for await (const ev of session.stream()) {
+      if (ev.type === 'keepalive') { holder.pad(); continue; }
       if (ev.type === 'done') last = ev;
-      if (ev.type === 'error') return err(res, 500, ev.message, 'api_error');
+      if (ev.type === 'error') {
+        const eb = { type: 'error', error: { type: 'api_error', message: ev.message } };
+        if (!holder.end(eb)) return err(res, 500, ev.message, 'api_error');
+        return;
+      }
     }
     const content = [];
     if (last?.reasoning && thinkingOn) {
@@ -184,7 +190,7 @@ async function handleMessages(req, res, body) {
       });
     }
     if (!content.length) content.push({ type: 'text', text: '' });
-    return sendJson(res, {
+    const msgPayload = {
       id,
       type: 'message',
       role: 'assistant',
@@ -199,7 +205,9 @@ async function handleMessages(req, res, body) {
         cache_read_input_tokens: cached,
         service_tier: body.service_tier || 'standard',
       },
-    });
+    };
+    if (!holder.end(msgPayload)) return sendJson(res, msgPayload);
+    return;
   }
 
   const sse = new Sse(res, { event: null });

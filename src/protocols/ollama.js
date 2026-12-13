@@ -4,7 +4,7 @@ const { q } = require('../db');
 const queue = require('../queue');
 const tok = require('../tokenizer');
 const { embed } = require('../embedding');
-const { now, iso, randi, rand, sendJson, Ndjson, readJson, sleep, imageAttachment, clientIp } = require('../util');
+const { now, iso, randi, rand, sendJson, Ndjson, readJson, sleep, imageAttachment, clientIp, jsonHolder } = require('../util');
 
 const VERSION = '0.5.7';
 
@@ -344,10 +344,16 @@ async function handleChat(req, res, body) {
   });
 
   if (!stream) {
+    const holder = jsonHolder(res);
     let last = null;
     for await (const ev of session.stream()) {
+      if (ev.type === 'keepalive') { holder.pad(); continue; }
       if (ev.type === 'done') last = ev;
-      if (ev.type === 'error') return sendJson(res, { error: ev.message }, 500);
+      if (ev.type === 'error') {
+        const eb = { error: ev.message };
+        if (!holder.end(eb)) return sendJson(res, eb, 500);
+        return;
+      }
     }
     const msg = { role: 'assistant', content: last?.content || '' };
     if (last?.reasoning) msg.thinking = last.reasoning;
@@ -357,14 +363,16 @@ async function handleChat(req, res, body) {
       }));
     }
     if (wantLogprobs) msg.logprobs = logprobsFor(last?.content || '', topK);
-    return sendJson(res, {
+    const chatPayload = {
       model: model.name,
       created_at: iso(now()),
       message: msg,
       done: true,
       done_reason: last?.finish_reason || 'stop',
       ...buildDur(session),
-    });
+    };
+    if (!holder.end(chatPayload)) return sendJson(res, chatPayload);
+    return;
   }
 
   const out = new Ndjson(res);
@@ -475,10 +483,16 @@ async function handleGenerate(req, res, body) {
   const ctx = pseudoContext(promptText + (body.suffix || ''), Math.min(128, Math.max(8, Number(body.options?.num_ctx) ? 128 : 64)));
 
   if (!stream) {
+    const holder = jsonHolder(res);
     let last = null;
     for await (const ev of session.stream()) {
+      if (ev.type === 'keepalive') { holder.pad(); continue; }
       if (ev.type === 'done') last = ev;
-      if (ev.type === 'error') return sendJson(res, { error: ev.message }, 500);
+      if (ev.type === 'error') {
+        const eb = { error: ev.message };
+        if (!holder.end(eb)) return sendJson(res, eb, 500);
+        return;
+      }
     }
     const payload = {
       model: model.name,
@@ -490,7 +504,8 @@ async function handleGenerate(req, res, body) {
       ...buildDur(session),
     };
     if (last?.reasoning) payload.thinking = last.reasoning;
-    return sendJson(res, payload);
+    if (!holder.end(payload)) return sendJson(res, payload);
+    return;
   }
 
   const out = new Ndjson(res);
