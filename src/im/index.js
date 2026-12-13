@@ -219,7 +219,17 @@ const onebot = {
   },
 
   /** OneBot v11 反向 HTTP 上报 */
-  async onWebhook(req, res) {
+  async onWebhook(req, res, url) {
+    // 配了 token 就校验：否则局域网任何人都能往 /im/onebot 灌 /a /f 指令，
+    // 直接接管值守队列里的请求
+    const tok = String(this.cfg().token || '');
+    if (tok) {
+      const given =
+        String(req.headers.authorization || '').replace(/^Bearer\s+/i, '').trim() ||
+        String((url && url.searchParams.get('access_token')) || '').trim();
+      if (given !== tok) return sendJson(res, { ok: false, error: 'unauthorized' }, 401);
+    }
+
     const body = await readJson(req).catch(() => ({}));
     if (body.post_type !== 'message') return sendJson(res, { ok: true });
     const text = String(body.raw_message || '').trim();
@@ -306,7 +316,7 @@ function start() {
 }
 
 async function handleWebhook(req, res, url) {
-  if (url.pathname === '/im/onebot') return onebot.onWebhook(req, res);
+  if (url.pathname === '/im/onebot') return onebot.onWebhook(req, res, url);
   return sendJson(res, { error: 'not found' }, 404);
 }
 

@@ -290,6 +290,11 @@ class Session {
         this.outReasoning += c.text;
         this.completionTokens += tok.count(c.text);
         this._emit({ type: 'reasoning', text: c.text });
+        // max_tokens 也覆盖思考内容（Anthropic / OpenAI 都这么算）
+        if (this.maxTokens && this.completionTokens >= this.maxTokens) {
+          this.finishWanted = 'length';
+          break;
+        }
         continue;
       }
 

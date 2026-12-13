@@ -238,14 +238,14 @@ async function handleChat(req, res, ctx, body) {
   }
 
   const sse = new Sse(res);
-  const chunk = (delta, finish = null, index = 0) => ({
+  const chunk = (delta, finish = null, index = 0, logprobs = null) => ({
     id,
     object: 'chat.completion.chunk',
     created,
     model: model.name,
     system_fingerprint: fingerprint,
     service_tier: tier,
-    choices: [{ index, delta, logprobs: null, finish_reason: finish }],
+    choices: [{ index, delta, logprobs, finish_reason: finish }],
   });
 
   for (let i = 0; i < n; i++) {
@@ -262,8 +262,10 @@ async function handleChat(req, res, ctx, body) {
         sse.write(JSON.stringify(chunk({ content: null, reasoning_content: ev.text }, null, i)));
       }
     } else if (ev.type === 'content') {
+      // 客户端要了 logprobs 就得每个分片都带上，否则流式下等于没给
+      const lp = wantLogprobs ? contentLogprobs(ev.text, topK) : null;
       for (let i = 0; i < n; i++) {
-        sse.write(JSON.stringify(chunk({ content: ev.text }, null, i)));
+        sse.write(JSON.stringify(chunk({ content: ev.text }, null, i, lp)));
       }
     } else if (ev.type === 'tool') {
       const parts = splitArgs(ev.args);
@@ -563,6 +565,7 @@ async function handleResponses(req, res, ctx, body) {
   let itemOpened = false;
   let text = '';
   let toolIdx = 1; // output 0 是 message，工具调用从 1 起依次排
+  const toolItems = []; // 收尾时要放进 response.completed.output
 
   const openItem = () => {
     if (itemOpened) return;
@@ -607,6 +610,7 @@ async function handleResponses(req, res, ctx, body) {
     } else if (ev.type === 'tool') {
       const itemId = 'fc_' + crypto.randomBytes(10).toString('hex');
       const oi = toolIdx++;
+      toolItems.push({ id: itemId, call_id: ev.id, name: ev.name, arguments: ev.args });
       emit('response.output_item.added', {
         type: 'response.output_item.added',
         output_index: oi,
@@ -665,17 +669,30 @@ async function handleResponses(req, res, ctx, body) {
           },
         });
       }
+      // output 要包含本次生成的所有 item：message + 每个 function_call
+      const out = [];
+      if (itemOpened || text) {
+        out.push({
+          id: msgItemId,
+          type: 'message',
+          status: 'completed',
+          role: 'assistant',
+          content: [{ type: 'output_text', text, annotations: [] }],
+        });
+      }
+      for (const t of toolItems) {
+        out.push({
+          id: t.id,
+          type: 'function_call',
+          status: 'completed',
+          call_id: t.call_id,
+          name: t.name,
+          arguments: t.arguments,
+        });
+      }
       const final = {
         ...baseResponse('completed'),
-        output: [
-          {
-            id: msgItemId,
-            type: 'message',
-            status: 'completed',
-            role: 'assistant',
-            content: [{ type: 'output_text', text, annotations: [] }],
-          },
-        ],
+        output: out,
         usage: {
           input_tokens: usage.prompt_tokens,
           input_tokens_details: { cached_tokens: usage.prompt_tokens_details.cached_tokens },

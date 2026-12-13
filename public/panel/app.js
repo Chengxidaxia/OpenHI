@@ -572,6 +572,7 @@ function flushFeed() {
   }
   const text = S.feedBuf;
   S.feedBuf = '';
+  S.sentChars += text.length; // 真流式下也要记，否则"缓冲待吐"永远是 0
   const id = S.currentId;
   api(`/requests/${encodeURIComponent(id)}/text`, { delta: text, channel: S.channel }).catch((e) =>
     toast(e.message, 'err')

@@ -234,10 +234,16 @@ async function handleMessages(req, res, body) {
     return blockIndex;
   };
   const closeBlock = () => {
-    if (openBlock) {
-      emit('content_block_stop', { index: openBlock.index });
-      openBlock = null;
+    if (!openBlock) return;
+    // thinking block 收尾前必须补 signature_delta，多轮续聊时客户端要靠它校验
+    if (openBlock.type === 'thinking') {
+      emit('content_block_delta', {
+        index: openBlock.index,
+        delta: { type: 'signature_delta', signature: fakeSignature() },
+      });
     }
+    emit('content_block_stop', { index: openBlock.index });
+    openBlock = null;
   };
 
   emit('ping', {});
@@ -279,10 +285,7 @@ async function handleMessages(req, res, body) {
       }
       closeBlock();
     } else if (ev.type === 'done') {
-      if (openBlock && openBlock.type === 'thinking') {
-        emit('content_block_delta', { index: openBlock.index, delta: { type: 'signature_delta', signature: fakeSignature() } });
-      }
-      closeBlock();
+      closeBlock(); // thinking 的 signature_delta 由 closeBlock 统一补发
       emit('message_delta', {
         delta: { stop_reason: ev.tool_calls?.length ? 'tool_use' : stopReason(ev.finish_reason), stop_sequence: null },
         usage: {
