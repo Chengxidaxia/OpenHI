@@ -217,11 +217,13 @@ main {
 .state-badge.claimed { background: rgba(56,189,248,.1); color: var(--acc); border-color: rgba(56,189,248,.25); }
 .state-badge.streaming { background: rgba(167,139,250,.1); color: var(--violet); border-color: rgba(167,139,250,.25); }
 .state-badge.done { background: rgba(52,211,153,.08); color: var(--green); border-color: rgba(52,211,153,.2); }
-/* 被别人接管时的提示：服务端不阻止并发作答，这里至少让人看见 */
+/* 被别人接管时的提示：服务端会拒绝非所有者的输入，点它可抢管 */
 .claim-chip {
   font-size: 10px; padding: 1px 7px; border-radius: 20px; white-space: nowrap;
   background: rgba(251,191,36,.12); color: var(--amber); border: 1px solid rgba(251,191,36,.3);
+  cursor: pointer; font-family: inherit;
 }
+.claim-chip:hover { background: rgba(251,191,36,.22); }
 .dh-sub { font-size: 11px; color: var(--txt-3); display: flex; align-items: center; flex-wrap: wrap; }
 .dh-actions { margin-left: auto; display: flex; gap: 7px; flex: none; }
 

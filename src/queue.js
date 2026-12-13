@@ -171,14 +171,34 @@ function get(id) {
   return sessions.get(id) || null;
 }
 
+/* ------------------------------ 值守人身份 ------------------------------ */
+
+/**
+ * 统一成 { id, name }。
+ * id 是稳定身份（面板的 operatorId、IM 的 tg:xxx），硬锁靠它判断；
+ * 只传字符串的旧调用方视为"无身份"，不参与锁定，保持向后兼容。
+ */
+function normOp(operator) {
+  if (!operator) return { id: '', name: '值守员' };
+  if (typeof operator === 'string') return { id: '', name: operator };
+  return { id: String(operator.id || ''), name: String(operator.name || '值守员') };
+}
+
+/** 当前请求是否被别人占着；返回 null 表示可以写 */
+function lockOf(s, op) {
+  if (!s.claimedById || !op.id || s.claimedById === op.id) return null;
+  return s.claimedBy || '其他人';
+}
+
 function claim(id, operator) {
   const s = sessions.get(id);
   if (!s) return { ok: false, reason: 'unknown request' };
   if (s.state !== 'queued') return { ok: false, reason: 'already ' + s.state };
-  const r = s.claim(operator);
+  const op = normOp(operator);
+  const r = s.claim(op);
   if (r.ok) {
-    q.claimRequest(id, operator);
-    q.audit(operator, 'claim', id, { model: s.model?.name });
+    q.claimRequest(id, op.name);
+    q.audit(op.name, 'claim', id, { model: s.model?.name });
   }
   return r;
 }
@@ -186,11 +206,16 @@ function claim(id, operator) {
 function feed(id, channel, delta, operator) {
   const s = sessions.get(id);
   if (!s) return { ok: false, reason: 'unknown request' };
+  const op = normOp(operator);
+
   if (s.state === 'queued') {
     // 值守人直接开打（未点接单）也算接管
-    s.claim(operator || 'operator');
-    q.claimRequest(id, operator || 'operator');
+    const r = s.claim(op);
+    if (r.ok) q.claimRequest(id, op.name);
   }
+  const held = lockOf(s, op);
+  if (held) return { ok: false, reason: `已被 ${held} 接管`, lockedBy: held };
+
   s.feed(channel, delta);
   return { ok: true };
 }
@@ -198,10 +223,15 @@ function feed(id, channel, delta, operator) {
 function addTool(id, def, operator) {
   const s = sessions.get(id);
   if (!s) return { ok: false, reason: 'unknown request' };
+  const op = normOp(operator);
+
   if (s.state === 'queued') {
-    s.claim(operator || 'operator');
-    q.claimRequest(id, operator || 'operator');
+    const r = s.claim(op);
+    if (r.ok) q.claimRequest(id, op.name);
   }
+  const held = lockOf(s, op);
+  if (held) return { ok: false, reason: `已被 ${held} 接管`, lockedBy: held };
+
   s.addTool(def);
   return { ok: true };
 }
@@ -209,16 +239,66 @@ function addTool(id, def, operator) {
 function finish(id, reason = 'stop', operator) {
   const s = sessions.get(id);
   if (!s) return { ok: false, reason: 'unknown request' };
+  const op = normOp(operator);
+  const held = lockOf(s, op);
+  if (held) return { ok: false, reason: `已被 ${held} 接管`, lockedBy: held };
+
   s.finish(reason);
-  q.audit(operator || '', 'finish', id, { reason });
+  q.audit(op.name, 'finish', id, { reason });
+  return { ok: true };
+}
+
+/** 抢管：把所有权强制转给当前操作者（两人值守时解决卡死） */
+function takeover(id, operator) {
+  const s = sessions.get(id);
+  if (!s) return { ok: false, reason: 'unknown request' };
+  if (s.state === 'done' || s.state === 'failed' || s.state === 'aborted') {
+    return { ok: false, reason: 'request already ' + s.state };
+  }
+  const op = normOp(operator);
+  const from = s.claimedBy || '';
+  const wasQueued = s.state === 'queued';
+
+  s.claimedBy = op.name;
+  s.claimedById = op.id || '';
+  s.claimedAt = now();
+  s.lastActivity = now();
+  if (wasQueued) {
+    s.state = 'claimed';
+    q.claimRequest(id, op.name);
+  }
+  q.audit(op.name, 'takeover', id, { from });
+  s.announce('claimed', { by: op.name, takeover: true });
+  return { ok: true, from };
+}
+
+/** 释放：只允许在还没开始输出时放手，让给别人接 */
+function release(id, operator) {
+  const s = sessions.get(id);
+  if (!s) return { ok: false, reason: 'unknown request' };
+  const op = normOp(operator);
+  const held = lockOf(s, op);
+  if (held) return { ok: false, reason: `已被 ${held} 接管`, lockedBy: held };
+  if (s.state !== 'claimed') {
+    return { ok: false, reason: s.state === 'queued' ? '当前无人接管' : '已经开始输出，只能中断' };
+  }
+
+  s.claimedBy = null;
+  s.claimedById = null;
+  s.claimedAt = null;
+  s.state = 'queued';
+  q.setState(id, 'queued');
+  q.audit(op.name, 'release', id, {});
   return { ok: true };
 }
 
 function abort(id, message, operator) {
   const s = sessions.get(id);
   if (!s) return { ok: false, reason: 'unknown request' };
+  // 中断是安全阀：别人接管着也允许强停，但审计里会记下是谁干的
+  const op = normOp(operator);
   s.abort(message || 'aborted by operator');
-  q.audit(operator || '', 'abort', id, { message });
+  q.audit(op.name, 'abort', id, { message, heldBy: s.claimedBy || '' });
   return { ok: true };
 }
 
@@ -235,6 +315,7 @@ function snapshot(s) {
     createdAt: s.createdAt,
     claimedAt: s.claimedAt,
     claimedBy: s.claimedBy,
+    claimedById: s.claimedById,
     promptTokens: s.request.prompt_tokens,
     prompt: s.request.prompt,
     preview: previewOf(s.request.prompt),
@@ -269,6 +350,8 @@ module.exports = {
   addTool,
   finish,
   abort,
+  takeover,
+  release,
   pending,
   all,
   snapshot,

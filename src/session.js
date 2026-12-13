@@ -48,6 +48,7 @@ class Session {
 
     this.state = 'queued'; // queued | claimed | streaming | done | failed | aborted
     this.claimedBy = null;
+    this.claimedById = null; // 稳定身份（面板 operatorId / IM 的 tg:xxx），用于硬锁
     this.claimedAt = null;
 
     this.buf = { reasoning: '', content: '' };
@@ -91,13 +92,14 @@ class Session {
 
   /* ------------------------------ 值守人接口 ------------------------------ */
 
-  claim(operator) {
+  claim(op) {
     if (this.state !== 'queued') return { ok: false, reason: 'request already ' + this.state };
     this.state = 'claimed';
-    this.claimedBy = operator;
+    this.claimedBy = op.name || '值守员';
+    this.claimedById = op.id || '';
     this.claimedAt = now();
     this.lastActivity = this.claimedAt;
-    this.announce('claimed');
+    this.announce('claimed', { by: this.claimedBy });
     return { ok: true };
   }
 

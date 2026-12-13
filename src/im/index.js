@@ -8,6 +8,9 @@ const { readJson, sendJson, now } = require('../util');
 /* ------------------------------- 通用帮助 ------------------------------- */
 
 const short = (id) => String(id).slice(-6);
+// IM 的操作者身份：用会话/账号 id 而不是显示名，硬锁才能分辨谁是谁
+const tgOp = (chatId) => ({ id: 'tg:' + chatId, name: 'tg:' + chatId });
+const qqOp = (sender) => ({ id: 'qq:' + sender, name: 'qq:' + sender });
 const resolve = (prefix) => {
   if (!prefix) return null;
   const hit = queue.pending().find((s) => s.id.endsWith(prefix));
@@ -128,7 +131,7 @@ const telegram = {
     if (bm) {
       const id = resolve(bm[1]);
       if (!id) return reply('未找到该请求。');
-      queue.claim(id, 'tg:' + chatId);
+      queue.claim(id, tgOp(chatId));
       this.bind.set(chatId, id);
       return reply(`已绑定 #${short(id)}，直接发文本即正文，/f 结束。`);
     }
@@ -136,28 +139,28 @@ const telegram = {
     if (am) {
       const id = resolve(am[1]);
       if (!id) return reply('未找到该请求。');
-      queue.feed(id, 'content', am[2], 'tg:' + chatId);
+      queue.feed(id, 'content', am[2], tgOp(chatId));
       return reply(`已追加 ${am[2].length} 字 → #${short(id)}`);
     }
     const rm = text.match(/^\/r\s+(\w+)\s+([\s\S]+)$/);
     if (rm) {
       const id = resolve(rm[1]);
       if (!id) return reply('未找到该请求。');
-      queue.feed(id, 'reasoning', rm[2], 'tg:' + chatId);
+      queue.feed(id, 'reasoning', rm[2], tgOp(chatId));
       return reply(`已追加思考 ${rm[2].length} 字`);
     }
     const tm = text.match(/^\/t\s+(\w+)\s+(\w+)\s+([\s\S]+)$/);
     if (tm) {
       const id = resolve(tm[1]);
       if (!id) return reply('未找到该请求。');
-      queue.addTool(id, { name: tm[2], arguments: tm[3] }, 'tg:' + chatId);
+      queue.addTool(id, { name: tm[2], arguments: tm[3] }, tgOp(chatId));
       return reply(`已排队工具调用 ${tm[2]}`);
     }
     const fm = text.match(/^\/f\s+(\w+)/);
     if (fm) {
       const id = resolve(fm[1]);
       if (!id) return reply('未找到该请求。');
-      queue.finish(id, 'stop', 'tg:' + chatId);
+      queue.finish(id, 'stop', tgOp(chatId));
       this.bind.delete(chatId);
       return reply(`已结束 #${short(id)}`);
     }
@@ -165,13 +168,13 @@ const telegram = {
     if (xm) {
       const id = resolve(xm[1]);
       if (!id) return reply('未找到该请求。');
-      queue.abort(id, 'aborted via telegram', 'tg:' + chatId);
+      queue.abort(id, 'aborted via telegram', tgOp(chatId));
       return reply(`已中断 #${short(id)}`);
     }
     // 普通文本：优先按绑定请求处理
     const bound = this.bind.get(chatId);
     if (bound && queue.get(bound)) {
-      queue.feed(bound, 'content', msg.text, 'tg:' + chatId);
+      queue.feed(bound, 'content', msg.text, tgOp(chatId));
       return;
     }
     // 回复某条通知消息
@@ -180,7 +183,7 @@ const telegram = {
       if (hit) {
         const id = resolve(hit[1]);
         if (id) {
-          queue.feed(id, 'content', msg.text, 'tg:' + chatId);
+          queue.feed(id, 'content', msg.text, tgOp(chatId));
           return;
         }
       }
@@ -244,7 +247,7 @@ const onebot = {
     if (bm) {
       const id = resolve(bm[1]);
       if (!id) return sendJson(res, (reply('未找到该请求。'), { ok: true }));
-      queue.claim(id, 'qq:' + sender);
+      queue.claim(id, qqOp(sender));
       this.bind.set(String(sender), id);
       reply(`已绑定 #${short(id)}`);
       return sendJson(res, { ok: true });
@@ -256,18 +259,18 @@ const onebot = {
     if (am) {
       id = resolve(am[1]);
       if (!id) return sendJson(res, (reply('未找到该请求。'), { ok: true }));
-      queue.feed(id, 'content', am[2], 'qq:' + sender);
+      queue.feed(id, 'content', am[2], qqOp(sender));
       return sendJson(res, { ok: true });
     }
     if (fm && (fm[1] || bound)) {
       id = fm[1] ? resolve(fm[1]) : bound;
-      if (id) queue.finish(id, 'stop', 'qq:' + sender);
+      if (id) queue.finish(id, 'stop', qqOp(sender));
       this.bind.delete(String(sender));
       reply('已结束。');
       return sendJson(res, { ok: true });
     }
     if (id && queue.get(id) && text && !text.startsWith('/')) {
-      queue.feed(id, 'content', text, 'qq:' + sender);
+      queue.feed(id, 'content', text, qqOp(sender));
     }
     return sendJson(res, { ok: true });
   },

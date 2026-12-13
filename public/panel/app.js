@@ -288,15 +288,16 @@ function renderHead(d) {
   badge.textContent = d.state;
   badge.className = 'state-badge ' + d.state;
 
-  // 两人同时作答时服务端不会拦（谁先动手谁接管），至少在这里提示一下
+  // 硬锁：服务端按稳定身份（claimedById）判断，同名也不会误判
+  const lockedOut = !!(d.claimedById && S.opId && d.claimedById !== S.opId);
   const claim = $('#dClaim');
   if (claim) {
-    const mine = S.firstName || '';
-    const other = d.claimedBy && mine && d.claimedBy !== mine ? d.claimedBy : '';
-    claim.hidden = !other;
-    claim.textContent = other ? `已被 ${other} 接管` : '';
-    claim.title = other ? '两人同时输入会互相打断，建议先和对方确认' : '';
+    claim.hidden = !lockedOut;
+    claim.textContent = lockedOut ? `已被 ${d.claimedBy || '其他人'} 接管 · 抢管` : '';
+    claim.title = lockedOut ? '对方正在作答。抢管会拿走所有权，对方的输入会被拒绝' : '';
   }
+  const rel = $('#btnRelease');
+  if (rel) rel.hidden = !(S.opId && d.claimedById === S.opId && d.state === 'claimed');
   $('#dId').textContent = d.id;
   $('#dTokens').textContent = num(d.promptTokens) + ' prompt tokens';
   $('#dClient').textContent = (d.client || '') + (d.stream ? ' · 流式' : ' · 整包');
@@ -312,12 +313,14 @@ function renderHead(d) {
       : '该模型未声明 thinking 能力，客户端可能忽略思考内容';
   }
 
-  const lock = d.state === 'done' || d.state === 'failed' || d.state === 'aborted' || d.readOnly;
+  const dead = d.state === 'done' || d.state === 'failed' || d.state === 'aborted' || d.readOnly;
+  const lock = dead || lockedOut;
   $('#btnSend').disabled = lock;
   $('#btnSendEnd').disabled = lock;
   $('#btnFinish').disabled = lock || !!d.finishWanted;
-  $('#btnAbort').disabled = lock;
+  $('#btnAbort').disabled = dead; // 中断是安全阀：被别人锁着也允许强停
   $('#editor').disabled = lock;
+  updatePlaceholder();
 }
 
 function contentText(c) {
@@ -627,9 +630,19 @@ function onLiveInput(e) {
   S.feedTimer = setTimeout(flushFeed, 80);
 }
 
+/** 当前请求是否被别的值守人锁着 */
+function isLockedOut() {
+  const d = S.current;
+  return !!(d && d.claimedById && S.opId && d.claimedById !== S.opId);
+}
+
 function updatePlaceholder() {
   const ed = $('#editor');
   if (!ed) return;
+  if (isLockedOut()) {
+    ed.placeholder = `已被 ${S.current.claimedBy || '其他人'} 接管，点上方「抢管」才能继续输入。`;
+    return;
+  }
   if (S.live) {
     ed.placeholder =
       S.channel === 'reasoning'
@@ -818,6 +831,7 @@ function connect() {
       return;
     }
     if (ev.kind === 'hello') {
+      S.opId = ev.operator || S.opId; // 服务端认的稳定身份，硬锁按它判断
       $('#liveDot').className = 'dot-live on';
       $('#liveLabel').textContent = '实时';
       return;
@@ -935,6 +949,34 @@ function bindEvents() {
   $('#btnSendEnd').addEventListener('click', () => send(true));
   $('#btnFinish').addEventListener('click', finishOut);
   $('#btnAbort').addEventListener('click', abortReq);
+
+  // 抢管：从别人手里拿走所有权
+  $('#dClaim').addEventListener('click', async () => {
+    if (!S.currentId) return;
+    const who = (S.current && S.current.claimedBy) || '对方';
+    if (!confirm(`从 ${who} 手里接管这个请求？对方的后续输入会被拒绝。`)) return;
+    try {
+      await api(`/requests/${encodeURIComponent(S.currentId)}/takeover`, {});
+      toast('已接管');
+      await refreshCurrent(false).catch(() => {});
+      scheduleRefresh();
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  });
+
+  // 释放：还没开始输出时放手，让别人接
+  $('#btnRelease').addEventListener('click', async () => {
+    if (!S.currentId) return;
+    try {
+      await api(`/requests/${encodeURIComponent(S.currentId)}/release`, {});
+      toast('已释放，其他人可以接');
+      await refreshCurrent(false).catch(() => {});
+      scheduleRefresh();
+    } catch (e) {
+      toast(e.message, 'err');
+    }
+  });
 
   $('#btnTool').addEventListener('click', () => {
     const p = $('#toolPanel');

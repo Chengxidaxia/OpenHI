@@ -150,12 +150,17 @@ async function handle(req, res, url) {
       q.audit(body.name || 'anon', 'login_failed', '', { ip: req.socket.remoteAddress });
       return sendJson(res, { ok: false, error: '访问令牌不正确' }, 401);
     }
+    // 新会话的 cookie 还没进 req，touchOperator 会算成 anon0。
+    // 必须按新 sid 注册身份，否则后续请求拿不到名字（硬锁提示会显示"值守员"）。
     const s = newSession();
-    const opId = touchOperator(req, body);
-    q.audit(body.name || opId, 'login', '', { ip: req.socket.remoteAddress });
+    const opId = s.split('.')[0].slice(0, 10);
+    const name = String(body.name || '').trim() || '值守员';
+    online.set(opId, { id: opId, name, lastSeen: now() });
+    q.setOperator(opId, name);
+    q.audit(name, 'login', '', { ip: req.socket.remoteAddress });
     return sendJson(
       res,
-      { ok: true, operator: { id: opId, name: online.get(opId)?.name } },
+      { ok: true, operator: { id: opId, name } },
       200,
       { 'set-cookie': `${cookieName}=${s}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400` }
     );
@@ -279,28 +284,22 @@ async function handle(req, res, url) {
     }
 
     const body = method === 'POST' ? await readJson(req) : {};
+    // 稳定身份用于硬锁：opId 来自 cookie 会话，不会因为改名字而变
+    const op = { id: opId, name: opName };
+    const reply = (r) => sendJson(res, r, r.ok ? 200 : r.reason === 'unknown request' ? 404 : 409);
 
-    if (action === 'claim') {
-      const r = queue.claim(id, opName);
-      return sendJson(res, r, r.ok ? 200 : 409);
-    }
+    if (action === 'claim') return reply(queue.claim(id, op));
     if (action === 'text') {
       const ch = body.channel === 'reasoning' ? 'reasoning' : 'content';
-      const r = queue.feed(id, ch, String(body.delta ?? ''), opName);
-      return sendJson(res, r, r.ok ? 200 : 404);
+      return reply(queue.feed(id, ch, String(body.delta ?? ''), op));
     }
     if (action === 'tool') {
-      const r = queue.addTool(id, { name: body.name, arguments: body.arguments, id: body.id }, opName);
-      return sendJson(res, r, r.ok ? 200 : 404);
+      return reply(queue.addTool(id, { name: body.name, arguments: body.arguments, id: body.id }, op));
     }
-    if (action === 'finish') {
-      const r = queue.finish(id, body.reason || 'stop', opName);
-      return sendJson(res, r, r.ok ? 200 : 404);
-    }
-    if (action === 'abort') {
-      const r = queue.abort(id, body.message || 'aborted by operator', opName);
-      return sendJson(res, r, r.ok ? 200 : 404);
-    }
+    if (action === 'finish') return reply(queue.finish(id, body.reason || 'stop', op));
+    if (action === 'abort') return reply(queue.abort(id, body.message || 'aborted by operator', op));
+    if (action === 'takeover') return reply(queue.takeover(id, op));
+    if (action === 'release') return reply(queue.release(id, op));
   }
 
   // 模型管理
