@@ -333,6 +333,17 @@ node scripts/smoke.js <面板令牌>
 
 11 组用例、60+ 项断言：元信息、Ollama 流式 / 非流式·context·stop、OpenAI 流式+工具、多候选 n=2+logprobs、Anthropic 头校验与 stop_sequences、`/v1/responses` 事件序列、DeepSeek 余额与 FIM、密钥严格/宽松模式与模型白名单、以及补齐后的各类元信息端点。每条用例都会真的建请求、模拟值守输入、校验客户端收到的字节。
 
+## 重新编译启动器
+
+两个 exe 由 `tools/launcher.cpp` 编译，需要 MinGW-w64（`g++` 在 PATH 里）：
+
+```
+g++ -O2 -municode -static -o 启动服务.exe tools/launcher.cpp -lws2_32 -lshell32 -ladvapi32
+g++ -O2 -municode -mwindows -DMODE_PANEL -static -o 值守台.exe tools/launcher.cpp -lws2_32 -lshell32 -ladvapi32
+```
+
+第一个是控制台子系统（CUI），第二个是窗口子系统（GUI），靠 `-DMODE_PANEL` 切换入口点。
+
 ## 已知行为
 
 - **TTFT 偏大**：没有人接单时请求会一直挂着（这是排队）。真实原因写在面板里，别指望它自己变小。

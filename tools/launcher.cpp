@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 #include <cstdarg>
+#include <cstdio>
 
 /* ------------------------------- 小工具 -------------------------------- */
 
@@ -30,12 +31,20 @@ static HANDLE g_con = INVALID_HANDLE_VALUE;
 
 static void con(const wchar_t *s) {
   if (!s) return;
-  if (g_con == INVALID_HANDLE_VALUE) {
-    wprintf(L"%s", s);
+  // 有控制台就用宽字符写；输出被重定向到文件/管道时 WriteConsoleW 会直接失败，
+  // 必须自己转 UTF-8 走 WriteFile，否则 `启动服务.exe > out.txt` 会得到一个空文件。
+  DWORD mode = 0;
+  if (g_con != INVALID_HANDLE_VALUE && GetConsoleMode(g_con, &mode)) {
+    DWORD n = 0;
+    WriteConsoleW(g_con, s, (DWORD)lstrlenW(s), &n, nullptr);
     return;
   }
-  DWORD n = 0;
-  WriteConsoleW(g_con, s, (DWORD)lstrlenW(s), &n, nullptr);
+  char utf8[8192];
+  int n = WideCharToMultiByte(CP_UTF8, 0, s, -1, utf8, sizeof(utf8) - 1, nullptr, nullptr);
+  if (n <= 1) return;
+  DWORD wrote = 0;
+  if (g_con != INVALID_HANDLE_VALUE) WriteFile(g_con, utf8, (DWORD)(n - 1), &wrote, nullptr);
+  else fwrite(utf8, 1, (size_t)(n - 1), stdout);
 }
 
 static void conf(const wchar_t *fmt, ...) {
@@ -208,8 +217,26 @@ static bool portOpen(int port) {
 
 /* ------------------------------ 配置读取 -------------------------------- */
 
+/** 截出 JSON 里某个顶层键对应的对象（含花括号），避免"第一个 token"这种误匹配 */
+static std::string jsonSection(const std::string &s, const char *key) {
+  if (s.empty()) return std::string();
+  size_t k = s.find(std::string("\"") + key + "\"");
+  if (k == std::string::npos) return std::string();
+  size_t brace = s.find('{', k);
+  if (brace == std::string::npos) return std::string();
+  int depth = 0;
+  for (size_t i = brace; i < s.size(); i++) {
+    if (s[i] == '{') depth++;
+    else if (s[i] == '}') {
+      if (--depth == 0) return s.substr(brace, i - brace + 1);
+    }
+  }
+  return std::string();
+}
+
 static int cfgPort() {
-  std::string s = slurp(appDir() + L"\\data\\config.json");
+  // 只看 server 段：im / chat 里也可能出现 "port"
+  std::string s = jsonSection(slurp(appDir() + L"\\data\\config.json"), "server");
   size_t k = s.find("\"port\"");
   if (k == std::string::npos) return 11434;
   size_t c = s.find(':', k);
@@ -231,7 +258,9 @@ static int cfgPort() {
 }
 
 static std::wstring cfgToken() {
-  std::string s = slurp(appDir() + L"\\data\\config.json");
+  // 只看 panel 段：im.telegram.token / im.onebot.token 也在同一个文件里，
+  // 取"第一个 token"迟早会拿错，面板就会带着错误的令牌打开
+  std::string s = jsonSection(slurp(appDir() + L"\\data\\config.json"), "panel");
   size_t k = s.find("\"token\"");
   if (k == std::string::npos) return L"";
   size_t c = s.find(':', k);
@@ -241,9 +270,11 @@ static std::wstring cfgToken() {
   size_t q2 = s.find('"', q1 + 1);
   if (q2 == std::string::npos) return L"";
   std::string raw = s.substr(q1 + 1, q2 - q1 - 1);
-  std::wstring out;
-  out.reserve(raw.size());
-  for (unsigned char ch : raw) out.push_back((wchar_t)ch);
+  if (raw.empty()) return L"";
+  int n = MultiByteToWideChar(CP_UTF8, 0, raw.c_str(), (int)raw.size(), nullptr, 0);
+  if (n <= 0) return L"";
+  std::wstring out((size_t)n, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, raw.c_str(), (int)raw.size(), &out[0], n);
   return out;
 }
 
