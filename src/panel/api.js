@@ -219,8 +219,13 @@ async function handle(req, res, url) {
   }
   if (path === '/panel/api/keys' && method === 'POST') {
     const body = await readJson(req);
-    const k = auth.createKey(body);
-    q.audit(touchOperator(req, null), 'key_create', '', { name: k.name, models: k.models });
+    let k;
+    try {
+      k = auth.createKey(body);
+    } catch (e) {
+      return sendJson(res, { ok: false, error: e.message }, e.status || 400);
+    }
+    q.audit(touchOperator(req, null), 'key_create', '', { name: k.name, models: k.models, custom: !!body.key });
     return sendJson(res, { ok: true, key: auth.publicView(k), keys: q.listKeys().map(auth.publicView) });
   }
   const km = path.match(/^\/panel\/api\/keys\/([^/]+)$/);

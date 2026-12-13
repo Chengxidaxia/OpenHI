@@ -1423,19 +1423,22 @@ async function createKey() {
     .map((s) => s.trim())
     .filter(Boolean);
   try {
+    const custom = ($('#kCustom')?.value || '').trim();
     const r = await api('/keys', {
       name: $('#kName').value.trim() || '未命名密钥',
       models,
       rpm: +$('#kRpm').value || 0,
       quota_tokens: +$('#kQuota').value || 0,
+      key: custom || undefined,
     });
     $('#kName').value = '';
     $('#kRpm').value = '';
     $('#kQuota').value = '';
     $('#kModels').value = '';
+    if ($('#kCustom')) $('#kCustom').value = '';
     await renderKeyList();
     if (r.key?.key) copyText(r.key.key);
-    toast('已新建密钥');
+    toast(custom ? '已用自定义密钥创建' : '已新建密钥');
   } catch (e) {
     toast(e.message, 'err');
   }

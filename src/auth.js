@@ -23,7 +23,19 @@ function newId() {
 }
 
 function newSecret() {
-  return 'sk-oh-' + crypto.randomBytes(24).toString('hex');
+  // 不再带 -oh- 标识，和常见服务商的 sk-xxx 形态一致
+  return 'sk-' + crypto.randomBytes(24).toString('hex');
+}
+
+/** 手动输入的 key：去掉首尾空白，做基本校验，不合法返回 null */
+function normalizeCustomKey(raw) {
+  const k = String(raw || '').trim();
+  if (!k) return null;
+  if (k.length < 8 || k.length > 128) return null;
+  if (/\s/.test(k)) return null;
+  // 只允许可见 ASCII，避免复制粘贴时混进全角字符/控制字符
+  if (!/^[\x21-\x7e]+$/.test(k)) return null;
+  return k;
 }
 
 function mask(k) {
@@ -32,8 +44,19 @@ function mask(k) {
   return k.slice(0, 10) + '…' + k.slice(-4);
 }
 
-function createKey({ name, models = [], rpm = 0, quota_tokens = 0, expires_at = 0, note = '' } = {}) {
-  const secret = newSecret();
+function createKey({ name, key, models = [], rpm = 0, quota_tokens = 0, expires_at = 0, note = '' } = {}) {
+  let secret;
+  if (key != null && String(key).trim() !== '') {
+    secret = normalizeCustomKey(key);
+    if (!secret) {
+      throw Object.assign(new Error('自定义密钥不合法：8–128 位，不能含空格，只能用可见 ASCII 字符'), { status: 400 });
+    }
+    if (q.getKeyByValue(secret)) {
+      throw Object.assign(new Error('这个密钥已经存在，换一个'), { status: 409 });
+    }
+  } else {
+    secret = newSecret();
+  }
   const k = {
     id: newId(),
     name: name || '未命名密钥',

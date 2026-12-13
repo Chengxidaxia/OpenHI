@@ -420,7 +420,7 @@ async function tAuth() {
     quota_tokens: 0,
   });
   const k = created.json.key;
-  check(!!k?.key?.startsWith('sk-oh-'), '新建密钥成功');
+  check(/^sk-[0-9a-f]{48}$/.test(k?.key || ''), '新建密钥成功（新格式不带 -oh-）');
 
   const prev = (await panel('/state')).json.server?.authMode || 'optional';
 
@@ -505,12 +505,12 @@ async function tPublicPort() {
   const base = BASE.replace(/:(\d+)$/, ':' + pubPort);
   const created = await panel('/keys', { name: 'smoke-pub', models: [], rpm: 0 });
   const key = created.json.key?.key;
-  check(!!key?.startsWith('sk-oh-'), '为公开端口新建密钥');
+  check(/^sk-[0-9a-f]{48}$/.test(key || ''), '为公开端口新建密钥');
 
   const noKey = await fetch(base + '/v1/models');
   check(noKey.status === 401, `不带密钥 → 401（实际 ${noKey.status}）`);
 
-  const badKey = await fetch(base + '/v1/models', { headers: { authorization: 'Bearer sk-oh-nope' } });
+  const badKey = await fetch(base + '/v1/models', { headers: { authorization: 'Bearer sk-nope-1234' } });
   check(badKey.status === 401, `错误密钥 → 401（实际 ${badKey.status}）`);
 
   const okKey = await fetch(base + '/v1/models', { headers: { authorization: 'Bearer ' + key } });

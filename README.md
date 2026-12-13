@@ -33,7 +33,7 @@ Anthropic         http://127.0.0.1:11434
 AI 聊天页         http://127.0.0.1:11434/chat   （走服务端代理）
 值守面板          http://127.0.0.1:11434/panel  （需要令牌）
 面板令牌          xxxxxxxx
-API Key           sk-oh-xxxx...
+API Key           sk-xxxx...
 
 公开 API 端口     http://127.0.0.1:11435/v1     （仅 API · 强制密钥）
 ```
@@ -138,7 +138,7 @@ OLLAMA_HOST=127.0.0.1:11434 ollama run deepseek-chat "..."
 ```python
 from openai import OpenAI
 
-client = OpenAI(base_url="http://127.0.0.1:11434/v1", api_key="sk-oh-...")
+client = OpenAI(base_url="http://127.0.0.1:11434/v1", api_key="sk-...")
 resp = client.chat.completions.create(
     model="deepseek-chat",
     messages=[{"role": "user", "content": "这段日志是什么问题"}],
@@ -149,7 +149,7 @@ resp = client.chat.completions.create(
 ### DeepSeek 官方 SDK 形态
 
 ```python
-client = OpenAI(base_url="http://127.0.0.1:11434", api_key="sk-oh-...")
+client = OpenAI(base_url="http://127.0.0.1:11434", api_key="sk-...")
 # deepseek-reasoner 会先用 reasoning_content 吐思维链，再吐正文
 ```
 
@@ -158,7 +158,7 @@ client = OpenAI(base_url="http://127.0.0.1:11434", api_key="sk-oh-...")
 ```python
 import anthropic
 
-client = anthropic.Anthropic(base_url="http://127.0.0.1:11434", api_key="sk-oh-...")
+client = anthropic.Anthropic(base_url="http://127.0.0.1:11434", api_key="sk-...")
 msg = client.messages.create(
     model="deepseek-reasoner",
     max_tokens=1024,
@@ -177,6 +177,10 @@ msg = client.messages.create(
 | RPM | 每分钟请求上限，超了 429 + `retry-after` |
 | token 配额 | 累计消耗上限，用尽后 402 `insufficient_quota` |
 | 启用/禁用 | 禁用后立刻 403 |
+
+新建时**留空自动生成**（`sk-` + 48 位随机十六进制），也可以**手动指定**：填什么用什么，方便把已有系统里的密钥直接搬过来。手动指定要求 8–128 位、不含空格、只用可见 ASCII，重复会返回 409。
+
+> 早期版本生成的 `sk-oh-...` 密钥继续有效，不会因为格式变化失效。
 
 **两种鉴权模式**：
 
@@ -298,7 +302,7 @@ tab 始终可切。模型没声明 `thinking` 能力时，「思考」会弱化�
     "authMode": "optional", // 仅作用于主端口：optional | strict
     "anonRpm": 0,           // 匿名客户端每 IP 每分钟上限，0 不限
     "trustProxy": false,    // 在 frp/nginx 后面时打开，才会读 X-Forwarded-For
-    "apiKey": "sk-oh-...",  // 首次启动自动生成并写入
+    "apiKey": "sk-...",  // 首次启动自动生成并写入
     "maxInflight": 32       // 并发超限直接 429，和真实服务商一样
   },
   "panel": { "token": "...", "localOnly": false },
