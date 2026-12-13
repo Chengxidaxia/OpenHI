@@ -20,7 +20,7 @@ const openai = require('./src/protocols/openai');
 const anthropic = require('./src/protocols/anthropic');
 const panel = require('./src/panel/api');
 const im = require('./src/im');
-const { readJson, sendJson, cors, shortTime, beijingStamp } = require('./src/util');
+const { readJson, sendJson, cors, shortTime, beijingStamp, clientIp, isLoopback } = require('./src/util');
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -105,7 +105,7 @@ async function chatProxy(req, res, url, p) {
   // 每个 IP 的简单限流，避免聊天页被当成免费网关刷
   const rpm = Number(cfg.rpm) || 0;
   if (rpm > 0) {
-    const ip = String((req.socket && req.socket.remoteAddress) || 'unknown');
+    const ip = clientIp(req);
     if (auth.hitRate('chat:' + ip) > rpm) {
       return sendJson(
         res,
@@ -213,6 +213,11 @@ async function route(req, res, url) {
 
   /* ---------- 面板 ---------- */
   if (config.panel.enabled && isPanel) {
+    // 对公网暴露 API 时，别把值守台一起暴露出去。注意这里用的是"真实客户端 IP"：
+    // 走 frp/nginx 时它是 X-Forwarded-For 里的地址，不是代理的本机地址
+    if (config.panel.localOnly && !isLoopback(clientIp(req))) {
+      return sendJson(res, { error: 'panel is local-only' }, 404);
+    }
     if (!p.startsWith(config.panel.path + '/api')) {
       const rel = p.slice(config.panel.path.length).replace(/^\//, '');
       const file = rel ? path.join(config.paths.public, 'panel', rel) : path.join(config.paths.public, 'panel', 'index.html');

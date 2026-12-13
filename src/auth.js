@@ -14,7 +14,7 @@
 const crypto = require('crypto');
 const config = require('./env');
 const { q } = require('./db');
-const { now } = require('./util');
+const { now, clientIp } = require('./util');
 
 /* ------------------------------ key 的读写 ------------------------------ */
 
@@ -170,7 +170,7 @@ function errorFor(proto, status, message, code) {
 function anonPass(req, protocol) {
   const anonRpm = Number(config.server.anonRpm) || 0;
   if (anonRpm > 0) {
-    const ip = String((req.socket && req.socket.remoteAddress) || 'unknown');
+    const ip = clientIp(req);
     const n = hitRate('anon:' + ip);
     if (n > anonRpm) {
       return {

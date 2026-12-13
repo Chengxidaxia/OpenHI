@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const { q } = require('../db');
 const queue = require('../queue');
 const tok = require('../tokenizer');
-const { now, sendJson, Sse, readJson, rand, imageAttachment, fileAttachment } = require('../util');
+const { now, sendJson, Sse, readJson, rand, imageAttachment, fileAttachment, clientIp } = require('../util');
 
 const msgId = () => 'msg_' + crypto.randomBytes(16).toString('hex').slice(0, 24);
 const toolId = () => 'toolu_' + crypto.randomBytes(16).toString('hex').slice(0, 24);
@@ -147,7 +147,7 @@ async function handleMessages(req, res, body) {
     stream,
     key: req.ohKey,
     userAgent: req.headers['user-agent'] || '',
-    client: req.socket.remoteAddress || '',
+    client: clientIp(req),
   });
   res.on('close', () => {
     if (!res.writableEnded) session.abort('client closed connection');

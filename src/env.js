@@ -23,6 +23,9 @@ const DEFAULTS = {
     anonRpm: 0,
     // 并发上限：超过后请求在队内等待，和真实服务商的行为一致
     maxInflight: 32,
+    // 部署在 frp / nginx 后面时打开：信任来自本机代理的 X-Forwarded-For。
+    // 否则所有请求的来源都记成 127.0.0.1，按 IP 限流会退化成所有人共用一个桶
+    trustProxy: false,
   },
   panel: {
     enabled: true,
@@ -30,6 +33,8 @@ const DEFAULTS = {
     token: '',
     // 面板空闲自动登出（分钟）
     idleLogout: 240,
+    // 只允许本机访问面板。对公网暴露 API 时打开，别把值守台一起暴露出去
+    localOnly: false,
   },
   sim: {
     // 首 token 延迟：从"请求到达"开始计，所以值守人来晚了他也不会觉得慢

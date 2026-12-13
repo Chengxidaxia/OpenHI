@@ -313,6 +313,38 @@ function formatSize(bytes) {
   return (bytes / 1024 / 1024).toFixed(1) + ' MB';
 }
 
+/* ------------------------------ 客户端 IP ------------------------------- */
+
+function isLoopback(ip) {
+  const s = String(ip || '');
+  return s === '127.0.0.1' || s === '::1' || s === '::ffff:127.0.0.1';
+}
+
+/**
+ * 取真实客户端 IP。
+ * 放在 frp / nginx 后面时，socket 永远是代理的地址，必须看 X-Forwarded-For。
+ * 但只信任来自本机（loopback）的代理头——否则任何客户端伪造一个
+ * "X-Forwarded-For: 1.2.3.4" 就能绕过按 IP 限流。
+ */
+function clientIp(req) {
+  const sock = String((req.socket && req.socket.remoteAddress) || '');
+  let trust = false;
+  try {
+    // 注意：env 模块直接导出 config 对象，不是 { config }
+    trust = !!require('./env').server?.trustProxy;
+  } catch {}
+  if (trust && isLoopback(sock)) {
+    const xff = req.headers['x-forwarded-for'];
+    const first = String(Array.isArray(xff) ? xff[0] : xff || '')
+      .split(',')[0]
+      .trim();
+    if (first) return first;
+    const real = req.headers['x-real-ip'];
+    if (real) return String(real).trim();
+  }
+  return sock || 'unknown';
+}
+
 module.exports = {
   uid,
   now,
@@ -339,4 +371,6 @@ module.exports = {
   imageAttachment,
   fileAttachment,
   formatSize,
+  clientIp,
+  isLoopback,
 };

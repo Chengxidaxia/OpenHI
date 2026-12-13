@@ -5,7 +5,7 @@ const auth = require('../auth');
 const { q } = require('../db');
 const queue = require('../queue');
 const { subscribe } = require('../session');
-const { sendJson, readJson, Sse, now, uid, safeJson } = require('../util');
+const { sendJson, readJson, Sse, now, uid, safeJson, clientIp } = require('../util');
 
 const online = new Map(); // opId -> { id, name, lastSeen }
 
@@ -147,7 +147,7 @@ async function handle(req, res, url) {
   if (path === '/panel/api/login' && method === 'POST') {
     const body = await readJson(req);
     if (body.token !== config.panel.token) {
-      q.audit(body.name || 'anon', 'login_failed', '', { ip: req.socket.remoteAddress });
+      q.audit(body.name || 'anon', 'login_failed', '', { ip: clientIp(req) });
       return sendJson(res, { ok: false, error: '访问令牌不正确' }, 401);
     }
     // 新会话的 cookie 还没进 req，touchOperator 会算成 anon0。
@@ -157,7 +157,7 @@ async function handle(req, res, url) {
     const name = String(body.name || '').trim() || '值守员';
     online.set(opId, { id: opId, name, lastSeen: now() });
     q.setOperator(opId, name);
-    q.audit(name, 'login', '', { ip: req.socket.remoteAddress });
+    q.audit(name, 'login', '', { ip: clientIp(req) });
     return sendJson(
       res,
       { ok: true, operator: { id: opId, name } },

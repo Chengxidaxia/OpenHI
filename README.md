@@ -278,12 +278,14 @@ tab 始终可切。模型没声明 `thinking` 能力时，「思考」会弱化�
 {
   "server": {
     "port": 11434,          // 换成别的端口，Ollama 客户端要跟着改 OLLAMA_HOST
+    "host": "0.0.0.0",      // 走 frp/反代时改成 127.0.0.1，只接受本机连接
     "authMode": "optional", // optional | strict
     "anonRpm": 0,           // 匿名客户端每 IP 每分钟上限，0 不限
+    "trustProxy": false,    // 在 frp/nginx 后面时打开，才会读 X-Forwarded-For
     "apiKey": "sk-oh-...",  // 首次启动自动生成并写入
     "maxInflight": 32       // 并发超限直接 429，和真实服务商一样
   },
-  "panel": { "token": "..." },
+  "panel": { "token": "...", "localOnly": false },
   "sim": {
     "...": "见上文",
     "keepAlive": { "enabled": true, "interval": 15000 }
@@ -306,6 +308,64 @@ tab 始终可切。模型没声明 `thinking` 能力时，「思考」会弱化�
 环境变量可以覆盖：`OPENHUMAN_PORT`、`OPENHUMAN_HOST`、`OPENHUMAN_API_KEY`、`OPENHUMAN_PANEL_TOKEN`。
 
 `data/config.json` 里有面板令牌和默认 API Key，**不要提交到版本库**（`.gitignore` 已排除整个 `data/`）。
+
+## 对公网发布（frp）
+
+服务本身不提供 TLS，**不要直接把 11434 暴露到公网**。推荐 frp 的 HTTPS 模式：证书在 frps 上出，本机不用装 nginx。
+
+`frps.toml`（公网服务器）：
+
+```toml
+bindPort = 7000
+vhostHTTPSPort = 443
+auth.method = "token"
+auth.token = "换一个强口令"   # 不设这个，任何人都能往你的 frps 注册隧道
+```
+
+`frpc.toml`（跑 OpenHuman 的机器）：
+
+```toml
+serverAddr = "你的公网 IP"
+serverPort = 7000
+auth.method = "token"
+auth.token = "换一个强口令"
+
+[[proxies]]
+name = "openhuman"
+type = "https"
+customDomains = ["api.example.com"]
+
+[proxies.plugin]
+type = "https2http"
+localAddr = "127.0.0.1:11434"
+crtPath = "/etc/frp/cert.pem"
+keyPath = "/etc/frp/key.pem"
+hostHeaderRewrite = "127.0.0.1"
+```
+
+客户端填 `https://api.example.com/v1` 即可。
+
+配套要改的配置：
+
+```json
+{
+  "server": { "host": "127.0.0.1", "authMode": "strict", "trustProxy": true },
+  "panel": { "localOnly": true },
+  "chat": { "enabled": false }
+}
+```
+
+| 配置 | 为什么 |
+|---|---|
+| `host: 127.0.0.1` | 服务只接受本机连接，外网只能经 frp 进来，避免绕过代理直连 |
+| `authMode: strict` | **必须改**。`optional` 下匿名请求直接进队列，等于把你的值守人免费开放给全网 |
+| `trustProxy: true` | 从 `X-Forwarded-For` 取真实客户端 IP。只信任来自本机的代理头，客户端直连伪造无效 |
+| `panel.localOnly: true` | 挡掉经 frp 访问值守台。面板令牌仍是一道锁，但没必要把控制台暴露出去 |
+| `chat.enabled: false` | 关掉 AI 聊天页。它走服务端默认密钥，不受 API Key 约束，陌生人能直接消耗值守人的时间 |
+
+**用 TCP 模式（`type = "tcp"`）的话**，frp 不透传 `X-Forwarded-For`，服务看到的来源永远是 127.0.0.1——按 IP 限流会退化成所有人共用一个桶（一个人打满，其他人全 429）。这种情况必须靠 `authMode: strict` + 密钥 rpm 来限流。
+
+改了 `launcher` 之外的配置不用重启，面板里保存即生效；`host` 和 `port` 需要重启。
 
 ## 目录
 

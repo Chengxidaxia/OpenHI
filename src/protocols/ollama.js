@@ -4,7 +4,7 @@ const { q } = require('../db');
 const queue = require('../queue');
 const tok = require('../tokenizer');
 const { embed } = require('../embedding');
-const { now, iso, randi, rand, sendJson, Ndjson, readJson, sleep, imageAttachment } = require('../util');
+const { now, iso, randi, rand, sendJson, Ndjson, readJson, sleep, imageAttachment, clientIp } = require('../util');
 
 const VERSION = '0.5.7';
 
@@ -234,7 +234,7 @@ async function handleChat(req, res, body) {
     stream,
     key: req.ohKey,
     userAgent: req.headers['user-agent'] || '',
-    client: req.socket.remoteAddress || '',
+    client: clientIp(req),
   });
 
   res.on('close', () => {
@@ -364,7 +364,7 @@ async function handleGenerate(req, res, body) {
     stream,
     key: req.ohKey,
     userAgent: req.headers['user-agent'] || '',
-    client: req.socket.remoteAddress || '',
+    client: clientIp(req),
   });
   res.on('close', () => {
     if (!res.writableEnded) session.abort('client closed connection');

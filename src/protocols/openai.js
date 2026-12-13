@@ -4,7 +4,7 @@ const { q } = require('../db');
 const queue = require('../queue');
 const tok = require('../tokenizer');
 const { embed } = require('../embedding');
-const { now, sendJson, Sse, readJson, rand, randi, imageAttachment, fileAttachment } = require('../util');
+const { now, sendJson, Sse, readJson, rand, randi, imageAttachment, fileAttachment, clientIp } = require('../util');
 
 const fingerprint = 'fp_' + crypto.createHash('sha256').update('openhuman').digest('hex').slice(0, 10);
 
@@ -187,7 +187,7 @@ async function handleChat(req, res, ctx, body) {
     stream,
     key: ctx.key || req.ohKey,
     userAgent: req.headers['user-agent'] || '',
-    client: req.socket.remoteAddress || '',
+    client: clientIp(req),
   });
   res.on('close', () => {
     if (!res.writableEnded) session.abort('client closed connection');
@@ -337,7 +337,7 @@ async function handleCompletions(req, res, ctx, body) {
     stream,
     key: ctx.key || req.ohKey,
     userAgent: req.headers['user-agent'] || '',
-    client: req.socket.remoteAddress || '',
+    client: clientIp(req),
   });
   res.on('close', () => {
     if (!res.writableEnded) session.abort('client closed connection');
@@ -484,7 +484,7 @@ async function handleResponses(req, res, ctx, body) {
     stream,
     key: ctx.key || req.ohKey,
     userAgent: req.headers['user-agent'] || '',
-    client: req.socket.remoteAddress || '',
+    client: clientIp(req),
   });
   res.on('close', () => {
     if (!res.writableEnded) session.abort('client closed connection');
