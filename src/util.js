@@ -211,6 +211,15 @@ function guessImageMime(s) {
   if (/\.png(\?|$)/i.test(String(s))) return 'image/png';
   if (/\.gif(\?|$)/i.test(String(s))) return 'image/gif';
   if (/\.webp(\?|$)/i.test(String(s))) return 'image/webp';
+  // 裸 base64（Ollama 的 images）没有媒体类型，按文件头魔数判断
+  try {
+    const head = Buffer.from(String(s).slice(0, 32), 'base64');
+    if (head[0] === 0xff && head[1] === 0xd8) return 'image/jpeg';
+    if (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e) return 'image/png';
+    if (head.slice(0, 3).toString('latin1') === 'GIF') return 'image/gif';
+    if (head.slice(0, 4).toString('latin1') === 'RIFF' && head.slice(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+    if (head[0] === 0x42 && head[1] === 0x4d) return 'image/bmp';
+  } catch {}
   return 'image/png';
 }
 

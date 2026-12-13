@@ -248,8 +248,11 @@ async function select(id) {
 
 async function refreshCurrent(full = false) {
   if (!S.currentId) return;
-  const d = await api('/requests/' + encodeURIComponent(S.currentId));
+  // 非全量刷新只要运行态（输出、状态），不要 prompt —— 附件可能有几 MB
+  const d = await api('/requests/' + encodeURIComponent(S.currentId) + (full ? '' : '?live=1'));
   const prev = S.current;
+  // 检查器要用 prompt.system，live 响应里没有就沿用上一次的
+  if (!d.prompt && prev && prev.prompt) d.prompt = prev.prompt;
   S.current = d;
 
   if (full) {

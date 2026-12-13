@@ -37,7 +37,15 @@ function partText(p) {
   if (!p) return '';
   if (p.type === 'text' || p.type === 'input_text') return p.text || '';
   if (p.type === 'image_url' || p.type === 'input_image') return '';
-  if (p.type === 'file' || p.type === 'input_file') return '';
+  if (p.type === 'file' || p.type === 'input_file') {
+    const f = p.file || p;
+    // 只给了 file_id 的引用拿不到内容（本服务没有 /v1/files），留个文字标记，
+    // 否则值守人看到的是一条空消息，会以为是 bug
+    if (!f.file_data && !f.data && !f.url) {
+      return `[文件: ${f.filename || f.name || 'file'}（未内联内容）]`;
+    }
+    return '';
+  }
   return p.text || '';
 }
 

@@ -86,7 +86,35 @@ CREATE TABLE IF NOT EXISTS kv (
   k TEXT PRIMARY KEY,
   v TEXT
 );
+
+-- prompt 单独存一张表：带图片/文件的请求，prompt 可能有几 MB，
+-- 和列表字段挤在同一行会让 substr(answer) 这类查询被迫遍历大字段的溢出页。
+CREATE TABLE IF NOT EXISTS request_prompts (
+  id     TEXT PRIMARY KEY,
+  prompt TEXT
+);
 `);
+
+/* --------------------- 老库升级：把 prompt 挪进独立表 --------------------- */
+
+function migratePrompts() {
+  const left = db.prepare("SELECT COUNT(*) AS c FROM requests WHERE prompt IS NOT NULL AND prompt <> ''").get();
+  if (!left || !left.c) return;
+  db.exec('BEGIN');
+  try {
+    db.exec(
+      `INSERT OR REPLACE INTO request_prompts (id, prompt)
+       SELECT id, prompt FROM requests WHERE prompt IS NOT NULL AND prompt <> ''`
+    );
+    db.exec("UPDATE requests SET prompt = '' WHERE prompt IS NOT NULL AND prompt <> ''");
+    db.exec('COMMIT');
+    console.log(`[db] 已把 ${left.c} 条请求的 prompt 迁到 request_prompts`);
+  } catch (e) {
+    db.exec('ROLLBACK');
+    console.error('[db] prompt 迁移失败：', e.message);
+  }
+}
+migratePrompts();
 
 /* ---------------------------- 老库结构自动升级 ---------------------------- */
 
@@ -226,31 +254,41 @@ const q = {
       ),
   deleteModel: (name) => db.prepare('DELETE FROM models WHERE name = ?').run(name),
 
-  createRequest: (r) =>
-    db
-      .prepare(
-        `INSERT INTO requests (id, model, protocol, endpoint, stream, state, prompt, prompt_tokens, user_agent, client, created_at, key_id, key_name)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      )
-      .run(
-        r.id,
-        r.model,
-        r.protocol,
-        r.endpoint,
-        r.stream ? 1 : 0,
-        'queued',
-        JSON.stringify(r.prompt || {}),
-        r.prompt_tokens || 0,
-        r.user_agent || '',
-        r.client || '',
-        now(),
-        r.key_id || '',
-        r.key_name || ''
-      ),
+  createRequest: (r) => {
+    db.prepare(
+      `INSERT INTO requests (id, model, protocol, endpoint, stream, state, prompt, prompt_tokens, user_agent, client, created_at, key_id, key_name)
+       VALUES (?, ?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)`
+    ).run(
+      r.id,
+      r.model,
+      r.protocol,
+      r.endpoint,
+      r.stream ? 1 : 0,
+      'queued',
+      r.prompt_tokens || 0,
+      r.user_agent || '',
+      r.client || '',
+      now(),
+      r.key_id || '',
+      r.key_name || ''
+    );
+    // prompt 另存，避免把几 MB 的附件塞进主表行里
+    db.prepare('INSERT OR REPLACE INTO request_prompts (id, prompt) VALUES (?, ?)').run(
+      r.id,
+      JSON.stringify(r.prompt || {})
+    );
+  },
   getRequest: (id) => {
-    const row = db.prepare('SELECT * FROM requests WHERE id = ?').get(id);
+    const row = db
+      .prepare(
+        `SELECT r.*, p.prompt AS prompt_json
+           FROM requests r LEFT JOIN request_prompts p ON p.id = r.id
+          WHERE r.id = ?`
+      )
+      .get(id);
     if (!row) return null;
-    return { ...row, prompt: safeJson(row.prompt, {}) };
+    const { prompt_json, ...rest } = row;
+    return { ...rest, prompt: safeJson(prompt_json, {}) };
   },
   setState: (id, state) => db.prepare('UPDATE requests SET state = ? WHERE id = ?').run(state, id),
   claimRequest: (id, who) =>
@@ -263,8 +301,22 @@ const q = {
   failRequest: (id, err) =>
     db.prepare('UPDATE requests SET state = ?, done_at = ?, error = ? WHERE id = ?').run('failed', now(), String(err), id),
   queued: () => db.prepare("SELECT * FROM requests WHERE state IN ('queued','claimed') ORDER BY created_at ASC").all(),
+  /**
+   * 最近完成的请求（列表用）。
+   * 不能 SELECT *：prompt 里可能有几 MB 的附件 base64，每 2.5s 轮询都读一遍会把
+   * 单线程的 node 卡住。这里只取列表需要的列，answer 也只取前 400 字。
+   */
   recent: (limit = 60) =>
-    db.prepare("SELECT * FROM requests WHERE state NOT IN ('queued','claimed') ORDER BY created_at DESC LIMIT ?").all(limit),
+    db
+      .prepare(
+        `SELECT id, model, protocol, state, created_at, claimed_at, done_at, finish_reason,
+                prompt_tokens, out_tokens, first_token_at, error, key_name,
+                substr(answer, 1, 400) AS answer
+           FROM requests
+          WHERE state NOT IN ('queued','claimed')
+          ORDER BY created_at DESC LIMIT ?`
+      )
+      .all(limit),
   stats: () => {
     const dayStart = new Date();
     dayStart.setHours(0, 0, 0, 0);

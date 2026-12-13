@@ -235,11 +235,20 @@ async function handle(req, res, url) {
     const opName = online.get(opId)?.name || '值守员';
 
     if (!action && method === 'GET') {
+      // live=1：面板轮询/打字刷新时用，不重复下发 prompt（里面可能有几 MB 附件）
+      const live = url.searchParams.get('live') === '1';
       const s = queue.get(id);
-      if (s) return sendJson(res, queue.snapshot(s));
+      if (s) {
+        const snap = queue.snapshot(s);
+        if (live) {
+          delete snap.prompt;
+          delete snap.preview;
+        }
+        return sendJson(res, snap);
+      }
       const row = q.getRequest(id);
       if (!row) return sendJson(res, { error: 'not found' }, 404);
-      return sendJson(res, {
+      const payload = {
         id: row.id,
         model: row.model,
         protocol: row.protocol,
@@ -257,7 +266,9 @@ async function handle(req, res, url) {
         client: row.client,
         userAgent: row.user_agent,
         readOnly: true,
-      });
+      };
+      if (live) delete payload.prompt;
+      return sendJson(res, payload);
     }
 
     const body = method === 'POST' ? await readJson(req) : {};

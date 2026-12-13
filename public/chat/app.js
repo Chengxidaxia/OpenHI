@@ -31,9 +31,45 @@ function load() {
   } catch {}
 }
 function save() {
+  const write = () => localStorage.setItem(STORE_KEY, JSON.stringify({ convs: S.convs, model: S.model }));
   try {
-    localStorage.setItem(STORE_KEY, JSON.stringify({ convs: S.convs, model: S.model }));
+    write();
+    return;
   } catch {}
+
+  // 附件是 data URL，很容易撑爆 localStorage 的 5MB 配额。
+  // 先丢掉历史消息里的附件内容（保留文件名），再试一次。
+  let dropped = 0;
+  for (const c of S.convs) {
+    for (const m of c.msgs) {
+      m.blocks = null;
+      if (!Array.isArray(m.attachments)) continue;
+      for (const a of m.attachments) {
+        if (a && a.data) {
+          a.data = '';
+          a.dropped = true;
+          dropped++;
+        }
+      }
+    }
+  }
+  try {
+    write();
+    if (dropped) toast('附件过大，历史图片已从本地记录中移除', 'err');
+    return;
+  } catch {}
+
+  // 仍然存不下：只保留最近 20 个会话
+  S.convs = S.convs.slice(0, 20);
+  try {
+    write();
+  } catch {}
+}
+
+/** 切换会话时清掉待发送附件，避免串到别的对话里 */
+function resetAttach() {
+  S.attachments = [];
+  if ($('#attachPreview')) renderAttachPreview();
 }
 
 function newConv() {
@@ -249,13 +285,8 @@ async function send(text) {
   if (!c) c = newConv();
   const model = S.model || $('#modelSel').value;
   const atts = S.attachments.slice();
-  // 构造 OpenAI 多模态 blocks 并留存，重发/切换会话时不丢附件
-  const blocks = [{ type: 'text', text }];
-  for (const a of atts) {
-    if (a.kind === 'image') blocks.push({ type: 'image_url', image_url: { url: a.data } });
-    else blocks.push({ type: 'file', file: { filename: a.name || 'file', file_data: a.data } });
-  }
-  c.msgs.push({ role: 'user', content: text, attachments: atts, blocks: atts.length ? blocks : null });
+  // 只存 attachments；多模态 blocks 在发送时按 attachments 重建，避免同一份 base64 存两遍
+  c.msgs.push({ role: 'user', content: text, attachments: atts });
   const reply = { role: 'assistant', content: '', reasoning: '', model, pending: true, streaming: false };
   c.msgs.push(reply);
   if (c.msgs.length === 2) {
@@ -363,7 +394,7 @@ function autoHeight() {
 
 /* ------------------------------ 事件 ------------------------------ */
 function bind() {
-  $('#newChatBtn').addEventListener('click', () => { newConv(); $('#input').focus(); });
+  $('#newChatBtn').addEventListener('click', () => { resetAttach(); newConv(); $('#input').focus(); });
   $('#resetBtn').addEventListener('click', () => {
     const c = active();
     if (c && confirm('清空当前对话的消息？')) { c.msgs = []; c.title = '新对话'; save(); renderConvs(); renderMessages(); }
@@ -379,9 +410,9 @@ function bind() {
 
   $('#convList').addEventListener('click', (e) => {
     const del = e.target.closest('[data-del]');
-    if (del) { e.stopPropagation(); delConv(del.dataset.del); return; }
+    if (del) { e.stopPropagation(); resetAttach(); delConv(del.dataset.del); return; }
     const item = e.target.closest('.conv-item');
-    if (item) { S.activeId = item.dataset.id; save(); renderConvs(); renderMessages(); }
+    if (item) { resetAttach(); S.activeId = item.dataset.id; save(); renderConvs(); renderMessages(); }
   });
 
   $('#imgBtn').addEventListener('click', () => $('#imgInput').click());

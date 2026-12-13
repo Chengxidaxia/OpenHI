@@ -347,7 +347,12 @@ async function handleCountTokens(req, res, body) {
     return err(res, 400, 'anthropic-version: header is required');
   }
   const norm = normalize(body);
-  const n = tok.countPrompt(norm.messages.map((m) => ({ role: m.role, content: m.text })), norm.tools, norm.system);
+  // 附件也要计入，否则带图的请求 count_tokens 会明显偏低
+  const n = tok.countPrompt(
+    norm.messages.map((m) => ({ role: m.role, content: m.text, attachments: m.attachments })),
+    norm.tools,
+    norm.system
+  );
   sendJson(res, { input_tokens: n });
 }
 
