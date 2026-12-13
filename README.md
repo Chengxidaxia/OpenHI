@@ -465,8 +465,29 @@ node scripts/smoke.js <面板令牌>
 
 11 组用例、60+ 项断言：元信息、Ollama 流式 / 非流式·context·stop、OpenAI 流式+工具、多候选 n=2+logprobs、Anthropic 头校验与 stop_sequences、`/v1/responses` 事件序列、DeepSeek 余额与 FIM、密钥严格/宽松模式与模型白名单、以及补齐后的各类元信息端点。每条用例都会真的建请求、模拟值守输入、校验客户端收到的字节。
 
-## 重新编译启动器
+## 打包分发
 
+双击 `打包.bat`，产物在 `dist\OpenHI.7z`（找不到 7-Zip 时自动退回 zip）。
+
+用的是**白名单**：只拷运行必需的文件，`data\`、`.workbuddy\`、`.git\` 一律不进包。
+
+| 进包 | 说明 |
+|---|---|
+| `server.js` `package.json` `README.md` `自测.bat` | 入口与文档 |
+| `src\` `public\` `scripts\` `tools\` | 源码、页面、自测脚本、启动器源码 |
+| `启动服务.exe` `值守台.exe` | 启动器 |
+
+| 不进包 | 原因 |
+|---|---|
+| `data\` | 数据库（全部问答记录）+ `config.json`（面板令牌、API Key） |
+| `.workbuddy\` | 项目记忆与 AI 会话数据 |
+| `.git\` `dist\` `*.7z` `*.zip` | 版本库与归档 |
+
+打包前后会做两道检查：包内出现 `.db` 文件直接中止；用当前真实的令牌和 API Key 去比对包内所有文本文件，命中就中止。这样即使以后配置被误拷进源码目录，也不会被打进包里。
+
+`data\` 不随包分发——首次启动会自动生成。所以收包的人拿到的是干净的实例，没有你的历史记录和密钥。
+
+## 重新编译启动器
 两个 exe 由 `tools/launcher.cpp` 编译，需要 MinGW-w64（`g++` 在 PATH 里）：
 
 ```
