@@ -15,6 +15,9 @@ const DEFAULTS = {
   server: {
     host: '0.0.0.0',
     port: 11434,
+    // 第二个监听：只提供模型 API，强制密钥鉴权（面板/聊天页/IM 一律 404）。
+    // 适合直接暴露给外部客户端；0 表示关闭。
+    publicPort: 11435,
     apiKey: '',
     // optional：没带 key 或 key 认不出时按匿名放行（Ollama 客户端本来就不发 key）
     // strict：必须带一把有效密钥

@@ -1326,6 +1326,20 @@ async function renderKeyList() {
   $('#kMode').value = cfg.authMode || 'optional';
   $('#kAnonRpm').value = cfg.anonRpm || 0;
 
+  // 公开端口：只出 API，永远强制密钥，不受上面的鉴权模式影响
+  const pub = $('#pubHint');
+  if (pub) {
+    const pp = Number(cfg.publicPort) || 0;
+    pub.hidden = !pp;
+    if (pp) {
+      const host = location.hostname || '127.0.0.1';
+      const mainPort = Number(cfg.port) || 11434;
+      pub.innerHTML = `公开 API 端口 <code>http://${esc(host)}:${pp}/v1</code> —— 只提供模型 API，
+        强制密钥鉴权（不带 key 一律 401），面板与聊天页不在这个端口上。
+        上面的「鉴权模式」只影响 ${mainPort}。`;
+    }
+  }
+
   if (!S.keys.length) {
     $('#keyList').innerHTML =
       '<div class="muted small" style="padding:12px 2px">还没有密钥。新建一个后，客户端用 <code>Authorization: Bearer &lt;key&gt;</code> 连接。</div>';

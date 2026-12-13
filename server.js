@@ -175,16 +175,30 @@ async function chatProxy(req, res, url, p) {
 
 /* --------------------------------- 路由 ---------------------------------- */
 
-async function route(req, res, url) {
+async function route(req, res, url, opts = {}) {
+  const publicApi = !!opts.publicApi;
+  const p0 = url.pathname.replace(/\/+$/, '') || '/';
+
   // 面板路径必须带尾斜杠，否则相对资源（app.css / app.js）会被解析到站点根目录
-  if (config.panel.enabled && url.pathname === config.panel.path) {
+  if (!publicApi && config.panel.enabled && url.pathname === config.panel.path) {
     res.writeHead(302, { location: config.panel.path + '/' + url.search });
     return res.end();
   }
 
-  const p = url.pathname.replace(/\/+$/, '') || '/';
+  const p = p0;
   const m = req.method;
   const isPanel = p === config.panel.path || p.startsWith(config.panel.path + '/');
+
+  // 公开端口只出模型 API：面板、聊天页、IM 回调都不在这条链路上
+  if (publicApi) {
+    if (isPanel || p === '/chat' || p.startsWith('/chat/') || p === '/im' || p.startsWith('/im/')) {
+      return sendJson(
+        res,
+        { error: { message: 'This port serves the model API only.', type: 'invalid_request_error' } },
+        404
+      );
+    }
+  }
 
   if (m === 'OPTIONS') {
     cors(res);
@@ -251,7 +265,12 @@ async function route(req, res, url) {
     }
   }
 
-  const av = auth.verify(req, url, { protocol: proto, model: body.model || body.name || '' });
+  const av = auth.verify(req, url, {
+    protocol: proto,
+    model: body.model || body.name || '',
+    // 公开端口固定 strict：必须带有效密钥，和 DeepSeek / OpenAI 的用法一致
+    mode: publicApi ? 'strict' : '',
+  });
   if (!av.ok) return sendJson(res, av.body, av.status, av.headers || {});
   req.ohKey = av.key;
   for (const [k, v] of Object.entries(av.headers || {})) res.setHeader(k, v);
@@ -364,22 +383,27 @@ async function route(req, res, url) {
 
 /* -------------------------------- 启动 ---------------------------------- */
 
-const server = http.createServer((req, res) => {
-  cors(res);
-  const started = Date.now();
-  const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  res.on('finish', () => {
-    if (url.pathname.startsWith('/panel')) return;
-    const ms = Date.now() - started;
-    console.log(
-      `\x1b[90m${shortTime()}\x1b[0m ${req.method.padEnd(4)} ${url.pathname} \x1b[90m${res.statusCode} ${ms}ms\x1b[0m`
-    );
-  });
-  route(req, res, url).catch((e) => {
-    console.error('[fatal]', e);
-    if (!res.headersSent) sendJson(res, { error: { message: e.message } }, 500);
-  });
-});
+function makeHandler(publicApi) {
+  return (req, res) => {
+    cors(res);
+    const started = Date.now();
+    const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    res.on('finish', () => {
+      if (url.pathname.startsWith('/panel')) return;
+      const ms = Date.now() - started;
+      const tag = publicApi ? '\x1b[35m[api]\x1b[0m ' : '';
+      console.log(
+        `${tag}\x1b[90m${shortTime()}\x1b[0m ${req.method.padEnd(4)} ${url.pathname} \x1b[90m${res.statusCode} ${ms}ms\x1b[0m`
+      );
+    });
+    route(req, res, url, { publicApi }).catch((e) => {
+      console.error('[fatal]', e);
+      if (!res.headersSent) sendJson(res, { error: { message: e.message } }, 500);
+    });
+  };
+}
+
+const server = http.createServer(makeHandler(false));
 
 server.keepAliveTimeout = 65000;
 server.headersTimeout = 70000;
@@ -429,12 +453,36 @@ server.listen(config.server.port, config.server.host, () => {
   im.start();
 });
 
+/* ---------- 第二个监听：只有模型 API，强制密钥 ---------- */
+const publicPort = Number(config.server.publicPort) || 0;
+let publicServer = null;
+
+if (publicPort && publicPort !== Number(config.server.port)) {
+  publicServer = http.createServer(makeHandler(true));
+  publicServer.keepAliveTimeout = 65000;
+  publicServer.headersTimeout = 70000;
+  publicServer.on('error', (e) => {
+    console.error(`\x1b[31m[api] 端口 ${publicPort} 监听失败：${e.message}\x1b[0m`);
+  });
+  publicServer.listen(publicPort, config.server.host, () => {
+    const line = '─'.repeat(64);
+    console.log('\x1b[36m' + line + '\x1b[0m');
+    console.log(`  公开 API 端口 \x1b[32mhttp://127.0.0.1:${publicPort}/v1\x1b[0m  \x1b[90m（仅 API · 强制密钥 · 面板/聊天页不在此端口）\x1b[0m`);
+    for (const ip of lanIps()) {
+      console.log(`                \x1b[32mhttp://${ip}:${publicPort}/v1\x1b[0m`);
+    }
+    console.log('  \x1b[90m密钥在值守台的「密钥」页新建；不带密钥一律 401\x1b[0m');
+    console.log('\x1b[36m' + line + '\x1b[0m');
+  });
+}
+
 process.on('unhandledRejection', (e) => {
   console.error('[unhandledRejection]', e && e.message ? e.message : e);
 });
 
 function shutdown() {
   console.log('\n[openhuman] 正在关闭…');
+  if (publicServer) publicServer.close();
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(0), 1500).unref();
 }

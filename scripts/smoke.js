@@ -494,6 +494,43 @@ async function tMeta2() {
   check(Array.isArray(legacy.embedding) && legacy.embedding.length === 1024, '/api/embeddings 兼容端点');
 }
 
+async function tPublicPort() {
+  head('12. 公开 API 端口（仅 API · 强制密钥）');
+  const st = await (await fetch(BASE + '/panel/api/state?t=' + TOKEN)).json();
+  const pubPort = st.server && st.server.publicPort;
+  if (!pubPort) {
+    console.log(`  ${C.d}未启用 publicPort，跳过${C.x}`);
+    return;
+  }
+  const base = BASE.replace(/:(\d+)$/, ':' + pubPort);
+  const created = await panel('/keys', { name: 'smoke-pub', models: [], rpm: 0 });
+  const key = created.json.key?.key;
+  check(!!key?.startsWith('sk-oh-'), '为公开端口新建密钥');
+
+  const noKey = await fetch(base + '/v1/models');
+  check(noKey.status === 401, `不带密钥 → 401（实际 ${noKey.status}）`);
+
+  const badKey = await fetch(base + '/v1/models', { headers: { authorization: 'Bearer sk-oh-nope' } });
+  check(badKey.status === 401, `错误密钥 → 401（实际 ${badKey.status}）`);
+
+  const okKey = await fetch(base + '/v1/models', { headers: { authorization: 'Bearer ' + key } });
+  check(okKey.status === 200, `正确密钥 → 200（实际 ${okKey.status}）`);
+
+  const panelRes = await fetch(base + '/panel/');
+  check(panelRes.status === 404, `面板不在公开端口（实际 ${panelRes.status}）`);
+
+  const chat = await fetch(base + '/chat');
+  check(chat.status === 404, `聊天页不在公开端口（实际 ${chat.status}）`);
+
+  const tags = await fetch(base + '/api/tags', { headers: { authorization: 'Bearer ' + key } });
+  check(tags.status === 200, `Ollama 协议在公开端口可用（实际 ${tags.status}）`);
+
+  await fetch(BASE + '/panel/api/keys/' + encodeURIComponent(created.json.key.id), {
+    method: 'DELETE',
+    headers: { cookie },
+  });
+}
+
 /* -------------------------------- 主流程 -------------------------------- */
 
 (async () => {
@@ -512,6 +549,7 @@ async function tMeta2() {
   await tDeepseekExtras();
   await tAuth();
   await tMeta2();
+  await tPublicPort();
   console.log(failures === 0 ? `\n${C.g}全部通过${C.x}` : `\n${C.r}${failures} 项失败${C.x}`);
   process.exit(failures === 0 ? 0 : 1);
 })().catch((e) => {

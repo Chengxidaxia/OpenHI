@@ -130,6 +130,7 @@ function state() {
     im: config.im,
     server: {
       port: config.server.port,
+      publicPort: Number(config.server.publicPort) || 0,
       maxInflight: config.server.maxInflight,
       authMode: config.server.authMode || 'optional',
       anonRpm: config.server.anonRpm || 0,

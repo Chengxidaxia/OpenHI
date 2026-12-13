@@ -34,7 +34,22 @@ AI 聊天页         http://127.0.0.1:11434/chat   （走服务端代理）
 值守面板          http://127.0.0.1:11434/panel  （需要令牌）
 面板令牌          xxxxxxxx
 API Key           sk-oh-xxxx...
+
+公开 API 端口     http://127.0.0.1:11435/v1     （仅 API · 强制密钥）
 ```
+
+### 两个端口
+
+| 端口 | 提供什么 | 鉴权 |
+|---|---|---|
+| **11434** | 全部：模型 API + 值守面板 + AI 聊天页 + IM 回调 | 按 `authMode`（默认宽松，Ollama 客户端免 key） |
+| **11435** | **只有模型 API**，面板 / 聊天页 / IM 一律 404 | **永远强制密钥**，和 DeepSeek / OpenAI 一样 |
+
+11435 是给外部客户端用的：拿它做 frp 或端口映射，不用操心把值守台一起暴露出去，也不用担心有人白用。密钥在面板「设置 → API 密钥」里新建，创建后直接复制给客户端。
+
+两套协议都支持，客户端填 `http://host:11435/v1`（OpenAI）或 `http://host:11435`（Ollama / Anthropic）。
+
+不需要第二个端口就把 `server.publicPort` 设成 `0`。
 
 面板要令牌；聊天页不需要，它由服务端代为调用，密钥不出服务端。
 
@@ -277,9 +292,10 @@ tab 始终可切。模型没声明 `thinking` 能力时，「思考」会弱化�
 ```jsonc
 {
   "server": {
-    "port": 11434,          // 换成别的端口，Ollama 客户端要跟着改 OLLAMA_HOST
+    "port": 11434,          // 主端口：API + 面板 + 聊天页
     "host": "0.0.0.0",      // 走 frp/反代时改成 127.0.0.1，只接受本机连接
-    "authMode": "optional", // optional | strict
+    "publicPort": 11435,    // 只出 API、强制密钥；0 = 关闭
+    "authMode": "optional", // 仅作用于主端口：optional | strict
     "anonRpm": 0,           // 匿名客户端每 IP 每分钟上限，0 不限
     "trustProxy": false,    // 在 frp/nginx 后面时打开，才会读 X-Forwarded-For
     "apiKey": "sk-oh-...",  // 首次启动自动生成并写入
@@ -322,7 +338,7 @@ auth.method = "token"
 auth.token = "换一个强口令"   # 不设这个，任何人都能往你的 frps 注册隧道
 ```
 
-`frpc.toml`（跑 OpenHuman 的机器）：
+`frpc.toml`（跑 OpenHuman 的机器）：**指向 11435，不要指向 11434**。
 
 ```toml
 serverAddr = "你的公网 IP"
@@ -331,39 +347,35 @@ auth.method = "token"
 auth.token = "换一个强口令"
 
 [[proxies]]
-name = "openhuman"
+name = "openhuman-api"
 type = "https"
 customDomains = ["api.example.com"]
 
 [proxies.plugin]
 type = "https2http"
-localAddr = "127.0.0.1:11434"
+localAddr = "127.0.0.1:11435"
 crtPath = "/etc/frp/cert.pem"
 keyPath = "/etc/frp/key.pem"
 hostHeaderRewrite = "127.0.0.1"
 ```
 
-客户端填 `https://api.example.com/v1` 即可。
+客户端填 `https://api.example.com/v1`，带上面板里新建的密钥即可。
 
-配套要改的配置：
+指向 11435 之后，公网能碰到的只有模型 API：面板、聊天页、IM 回调在这个端口上都是 404，`authMode` 也不再影响它（永远强制密钥）。11434 留在内网给面板和本地 Ollama 客户端用。
+
+配套只需要改一项：
 
 ```json
-{
-  "server": { "host": "127.0.0.1", "authMode": "strict", "trustProxy": true },
-  "panel": { "localOnly": true },
-  "chat": { "enabled": false }
-}
+{ "server": { "trustProxy": true } }
 ```
 
 | 配置 | 为什么 |
 |---|---|
-| `host: 127.0.0.1` | 服务只接受本机连接，外网只能经 frp 进来，避免绕过代理直连 |
-| `authMode: strict` | **必须改**。`optional` 下匿名请求直接进队列，等于把你的值守人免费开放给全网 |
 | `trustProxy: true` | 从 `X-Forwarded-For` 取真实客户端 IP。只信任来自本机的代理头，客户端直连伪造无效 |
-| `panel.localOnly: true` | 挡掉经 frp 访问值守台。面板令牌仍是一道锁，但没必要把控制台暴露出去 |
-| `chat.enabled: false` | 关掉 AI 聊天页。它走服务端默认密钥，不受 API Key 约束，陌生人能直接消耗值守人的时间 |
 
-**用 TCP 模式（`type = "tcp"`）的话**，frp 不透传 `X-Forwarded-For`，服务看到的来源永远是 127.0.0.1——按 IP 限流会退化成所有人共用一个桶（一个人打满，其他人全 429）。这种情况必须靠 `authMode: strict` + 密钥 rpm 来限流。
+如果坚持把 **11434** 直接暴露出去，那就还得加：`authMode: strict`（否则匿名请求直接进队列）、`panel.localOnly: true`（挡掉值守台）、`chat.enabled: false`（否则陌生人能消耗值守人的时间）。所以更推荐用 11435。
+
+**用 TCP 模式（`type = "tcp"`）的话**，frp 不透传 `X-Forwarded-For`，服务看到的来源永远是 127.0.0.1——按 IP 限流会退化成所有人共用一个桶（一个人打满，其他人全 429）。这种情况只能靠密钥的 rpm 限流。
 
 改了 `launcher` 之外的配置不用重启，面板里保存即生效；`host` 和 `port` 需要重启。
 
