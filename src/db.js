@@ -263,8 +263,13 @@ const q = {
     const any = db.prepare('SELECT * FROM models WHERE name LIKE ? LIMIT 1').get(base + '%');
     return hydrateModel(any || null);
   },
-  upsertModel: (m) =>
-    db
+  upsertModel: (m) => {
+    // 和已有行合并后再写：调用方只传要改的字段时，不能把 params/quant/family 冲成默认值
+    const prev = m && m.name ? db.prepare('SELECT * FROM models WHERE name = ?').get(m.name) : null;
+    const v = prev ? hydrateModel(prev) : {};
+    for (const [k, val] of Object.entries(m || {})) if (val !== undefined) v[k] = val;
+
+    return db
       .prepare(
         `INSERT INTO models (name, display, family, params, quant, context, caps, rate_mult, persona, system_hint, enabled, created_at, size_bytes)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -274,20 +279,21 @@ const q = {
            size_bytes=excluded.size_bytes`
       )
       .run(
-        m.name,
-        m.display || m.name,
-        m.family || 'openhuman',
-        m.params || '',
-        m.quant || 'F16',
-        Number(m.context) || 32768,
-        JSON.stringify(m.caps || ['completion']),
-        Number(m.rate_mult) || 1,
-        m.persona || '',
-        m.system_hint || '',
-        m.enabled === false ? 0 : 1,
-        now(),
-        Math.max(0, Math.round(Number(m.size_bytes) || 0))
-      ),
+        v.name,
+        v.display || v.name,
+        v.family || 'openhuman',
+        v.params || '',
+        v.quant || 'F16',
+        Number(v.context) || 32768,
+        JSON.stringify(v.caps || ['completion']),
+        Number(v.rate_mult) || 1,
+        v.persona || '',
+        v.system_hint || '',
+        v.enabled === false ? 0 : 1,
+        prev ? prev.created_at : now(),
+        Math.max(0, Math.round(Number(v.size_bytes) || 0))
+      );
+  },
   deleteModel: (name) => db.prepare('DELETE FROM models WHERE name = ?').run(name),
 
   createRequest: (r) => {

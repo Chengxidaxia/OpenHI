@@ -191,10 +191,14 @@
         <div class="mf-grid">
           <input type="text" id="mName" placeholder="模型名（客户端看到的名字）">
           <input type="text" id="mDisplay" placeholder="显示名">
+          <input type="text" id="mFamily" placeholder="架构 / 家族，如 llama、qwen2、deepseek">
+          <input type="text" id="mParams" placeholder="参数量，如 8B、671B/MoE-37B">
+          <input type="text" id="mQuant" placeholder="量化，如 Q4_K_M、F8_E4M3、F16">
           <input type="number" id="mContext" placeholder="上下文长度">
           <input type="number" id="mRate" step="0.05" placeholder="速度倍率 1.0">
           <input type="number" id="mSize" step="0.1" min="0" placeholder="文件大小 GB（空 = 自动推算）">
         </div>
+        <p class="muted small mb" id="mMetaHint"></p>
         <textarea id="mPersona" rows="3" placeholder="人格说明：值守人看到的风格指引"></textarea>
         <div class="caps" id="mCaps"></div>
         <div class="mf-actions">

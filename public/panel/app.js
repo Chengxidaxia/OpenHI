@@ -1143,8 +1143,18 @@ function editModel(m) {
   $('#mDisplay').value = m ? m.display || '' : '';
   $('#mContext').value = m ? m.context : 32768;
   $('#mRate').value = m ? m.rate_mult : 1;
+  $('#mFamily').value = m ? m.family || '' : '';
+  $('#mParams').value = m ? m.params || '' : '';
+  $('#mQuant').value = m ? m.quant || '' : '';
   // 自定义大小按 GB 回显；没设过就留空，表示按参数量自动推算
   $('#mSize').value = m && m.size_bytes ? (m.size_bytes / 1e9).toFixed(2) : '';
+  $('#mSize').placeholder = m && m.size ? `自动（当前 ${(m.size / 1e9).toFixed(2)} GB）` : '文件大小 GB（空 = 自动推算）';
+  const hint = $('#mMetaHint');
+  if (hint) {
+    hint.textContent = m
+      ? `自动大小按「参数量 × 量化位数」推算，当前 ${m.size ? (m.size / 1e9).toFixed(2) : '?'} GB；改参数量或量化后会重算。`
+      : '';
+  }
   $('#mPersona').value = m ? m.persona || '' : '';
   const caps = m ? m.caps || [] : ['completion'];
   $$('#mCaps input').forEach((c) => (c.checked = caps.includes(c.value)));
@@ -1159,6 +1169,9 @@ async function saveModel() {
     await api('/models', {
       name,
       display: $('#mDisplay').value.trim() || name,
+      family: $('#mFamily').value.trim(),
+      params: $('#mParams').value.trim(),
+      quant: $('#mQuant').value.trim(),
       context: Number($('#mContext').value) || 32768,
       rate_mult: Number($('#mRate').value) || 1,
       size_gb: Number($('#mSize').value) || 0,

@@ -279,13 +279,24 @@ tab 始终可切。模型没声明 `thinking` 能力时，「思考」会弱化�
 
 `设置 → 模型` 可以增删改。每个模型有：
 
-- `name`：客户端看到的名字（`deepseek-chat`、`llama3.1:8b`）
-- `context`：上下文长度，影响 `/api/show` 和面板里的占用比
-- `rate_mult`：输出速度倍率，小模型调快、大模型调慢
-- `caps`：`completion` / `tools` / `thinking` / `vision`，决定面板显示哪些通道
-- `persona`：给值守人看的人格说明，不发给客户端
+| 字段 | 作用 |
+|---|---|
+| `name` | 客户端看到的名字（`deepseek-chat`、`llama3.1:8b`） |
+| `display` | 面板里显示的名字 |
+| `family` | 架构名，`/api/show` 里 `general.architecture` 和 `*.context_length` 的前缀 |
+| `params` | 参数量，如 `8B`、`671B/MoE-37B`，决定自动推算的文件大小和层数/维度 |
+| `quant` | 量化方式，如 `Q4_K_M`、`F8_E4M3`、`F16`，决定每个参数占多少字节 |
+| `context` | 上下文长度，影响 `/api/show` 和面板里的占用比 |
+| `rate_mult` | 输出速度倍率，小模型调快、大模型调慢 |
+| `size_gb` | 文件大小。留空按 `参数量 × 量化位数` 推算；填了就按填的报 |
+| `caps` | `completion` / `tools` / `thinking` / `vision`，决定面板显示哪些通道 |
+| `persona` | 给值守人看的人格说明，不发给客户端 |
+
+`params` + `quant` 是元数据的源头：`/api/tags` 的 `size`、`/api/show` 的 `parameter_count` / `block_count` / `embedding_length` / `tensors` 全都由它们推导，互相自洽。想让某个模型看起来像别的尺寸，改这两个（或直接指定 `size_gb`）即可。
 
 默认预置 6 个。客户端通过 `/api/tags` 或 `/v1/models` 看到的列表就是这里启用的模型。
+
+> 只传部分字段的写入接口会与已有记录合并，不会把没传的字段冲成默认值。
 
 ## 通知通道
 

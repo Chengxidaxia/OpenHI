@@ -323,10 +323,8 @@ async function handle(req, res, url) {
       body.size_bytes = gb > 0 ? Math.round(gb * 1e9) : 0;
       delete body.size_gb;
     }
-    // 面板表单不含 params/quant/family，直接 upsert 会把它们冲成默认值，
-    // 导致改个大小就把模型元数据改没了。先合并已有行再写。
-    const prev = q.getModel(body.name);
-    q.upsertModel(prev ? { ...prev, ...body } : body);
+    // 面板表单只提交改动的字段，upsertModel 内部会和已有行合并
+    q.upsertModel(body);
     q.audit(touchOperator(req, null), 'model_upsert', '', { name: body.name });
     return sendJson(res, { ok: true, models: q.allModels().map((m) => ({ ...m, size: ollama.sizeOf(m) })) });
   }
