@@ -189,9 +189,11 @@ async function route(req, res, url, opts = {}) {
   const m = req.method;
   const isPanel = p === config.panel.path || p.startsWith(config.panel.path + '/');
 
-  // 公开端口只出模型 API：面板、聊天页、IM 回调都不在这条链路上
+  // 公开端口只出模型 API：面板、聊天页、IM 回调都不在这条链路上。
+  // 注意 /chat/completions 是 DeepSeek 兼容路径，别被聊天页前缀 /chat/ 误伤
   if (publicApi) {
-    if (isPanel || p === '/chat' || p.startsWith('/chat/') || p === '/im' || p.startsWith('/im/')) {
+    const isChatPage = p === '/chat' || (p.startsWith('/chat/') && p !== '/chat/completions');
+    if (isPanel || isChatPage || p === '/im' || p.startsWith('/im/')) {
       return sendJson(
         res,
         { error: { message: 'This port serves the model API only.', type: 'invalid_request_error' } },

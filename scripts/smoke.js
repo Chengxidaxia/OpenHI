@@ -525,6 +525,16 @@ async function tPublicPort() {
   const tags = await fetch(base + '/api/tags', { headers: { authorization: 'Bearer ' + key } });
   check(tags.status === 200, `Ollama 协议在公开端口可用（实际 ${tags.status}）`);
 
+  // /chat/completions 是 DeepSeek 兼容路径，不能被聊天页前缀 /chat/ 误伤
+  const ds = await fetch(base + '/chat/completions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+    body: JSON.stringify({ model: 'no-such-model', messages: [{ role: 'user', content: 'x' }] }),
+  });
+  const dsj = await ds.json().catch(() => ({}));
+  const dsMsg = dsj.error?.message || '';
+  check(!dsMsg.includes('model API only'), `DeepSeek 路径 /chat/completions 未被拦（${dsMsg.slice(0, 40)}）`);
+
   await fetch(BASE + '/panel/api/keys/' + encodeURIComponent(created.json.key.id), {
     method: 'DELETE',
     headers: { cookie },
