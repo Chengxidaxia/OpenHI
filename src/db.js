@@ -150,6 +150,8 @@ function ensureColumn(table, col, ddl) {
 }
 ensureColumn('requests', 'key_id', "key_id TEXT DEFAULT ''");
 ensureColumn('requests', 'key_name', "key_name TEXT DEFAULT ''");
+// 0 = 按参数量/量化自动推算；>0 时 /api/tags 和 /api/ps 直接报这个值
+ensureColumn('models', 'size_bytes', 'size_bytes INTEGER DEFAULT 0');
 
 /* ------------------------------- 预置模型 -------------------------------- */
 
@@ -171,7 +173,7 @@ const SEED = [
     display: 'DeepSeek V3',
     family: 'deepseek',
     params: '671B/MoE-37B',
-    quant: 'F16',
+    quant: 'F8_E4M3',
     context: 65536,
     caps: ['completion', 'tools'],
     rate_mult: 0.95,
@@ -183,7 +185,7 @@ const SEED = [
     display: 'DeepSeek R1',
     family: 'deepseek',
     params: '671B/MoE-37B',
-    quant: 'F16',
+    quant: 'F8_E4M3',
     context: 65536,
     caps: ['completion', 'thinking'],
     rate_mult: 0.8,
@@ -234,6 +236,12 @@ for (const m of SEED) {
   insModel.run(m.name, m.display, m.family, m.params, m.quant, m.context, JSON.stringify(m.caps), m.rate_mult, m.persona, now());
 }
 
+// 老库里 deepseek 两个模型是 F16 —— 671B 按 F16 算出来是 1.3 TB，不像真会部署的形态。
+// 真实 DeepSeek-V3 权重就是 FP8，这里只改还没被手动指定过大小的那两条。
+db.prepare(
+  "UPDATE models SET quant = 'F8_E4M3' WHERE name IN ('deepseek-chat','deepseek-reasoner') AND quant = 'F16' AND (size_bytes IS NULL OR size_bytes = 0)"
+).run();
+
 /* ---------------------------------- DAO ---------------------------------- */
 
 function hydrateModel(row) {
@@ -258,11 +266,12 @@ const q = {
   upsertModel: (m) =>
     db
       .prepare(
-        `INSERT INTO models (name, display, family, params, quant, context, caps, rate_mult, persona, system_hint, enabled, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO models (name, display, family, params, quant, context, caps, rate_mult, persona, system_hint, enabled, created_at, size_bytes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(name) DO UPDATE SET display=excluded.display, family=excluded.family, params=excluded.params,
            quant=excluded.quant, context=excluded.context, caps=excluded.caps, rate_mult=excluded.rate_mult,
-           persona=excluded.persona, system_hint=excluded.system_hint, enabled=excluded.enabled`
+           persona=excluded.persona, system_hint=excluded.system_hint, enabled=excluded.enabled,
+           size_bytes=excluded.size_bytes`
       )
       .run(
         m.name,
@@ -276,7 +285,8 @@ const q = {
         m.persona || '',
         m.system_hint || '',
         m.enabled === false ? 0 : 1,
-        now()
+        now(),
+        Math.max(0, Math.round(Number(m.size_bytes) || 0))
       ),
   deleteModel: (name) => db.prepare('DELETE FROM models WHERE name = ?').run(name),
 

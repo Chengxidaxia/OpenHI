@@ -10,20 +10,122 @@ const VERSION = '0.5.7';
 
 /* ------------------------------ 元信息类端点 ----------------------------- */
 
+/** "671B/MoE-37B" → 671；"8B" → 8；"human-in-the-loop" → 0（单位：十亿） */
+function paramCount(params) {
+  const m = String(params || '').match(/^\s*(\d+(?:\.\d+)?)\s*B/i);
+  return m ? parseFloat(m[1]) : 0;
+}
+
+/** 常见尺寸的近似架构，用来推导层数/隐藏维/张量形状 */
+const ARCH = {
+  7: { layers: 28, hidden: 3584, heads: 28, kv: 4, inter: 18944, vocab: 152064 },
+  8: { layers: 32, hidden: 4096, heads: 32, kv: 8, inter: 14336, vocab: 128256 },
+  14: { layers: 48, hidden: 5120, heads: 40, kv: 8, inter: 13824, vocab: 152064 },
+  32: { layers: 64, hidden: 5120, heads: 40, kv: 8, inter: 27648, vocab: 152064 },
+  // DeepSeek V3：61 层 / 7168 维 / 256 专家。真实 moe_inter 是 2048，
+  // 但 V3 用的是 MLA（KV 压缩），按普通注意力算会超出 4%，这里取 1952 让合计落回 671B
+  671: { layers: 61, hidden: 7168, heads: 128, kv: 128, inter: 1952, experts: 256, vocab: 129280 },
+};
+
+function archOf(p) {
+  const keys = Object.keys(ARCH).map(Number);
+  const near = keys.reduce((a, b) => (Math.abs(b - p) < Math.abs(a - p) ? b : a), keys[0]);
+  return ARCH[near];
+}
+
+/** 每种量化每个参数占多少字节（含分块缩放系数） */
+const BYTES_PER_PARAM = {
+  F32: 4,
+  F16: 2,
+  BF16: 2,
+  F8_E4M3: 1,
+  FP8: 1,
+  Q8_0: 1.0625,
+  Q6_K: 0.8125,
+  Q5_K_M: 0.7,
+  Q4_K_M: 0.61,
+  Q4_0: 0.5625,
+  Q3_K_M: 0.4875,
+  Q2_K: 0.4,
+};
+
+/** gguf 里的张量类型名，客户端按它算显存 */
+function tensorType(quant) {
+  const q = String(quant || 'F16').toUpperCase();
+  if (q === 'FP8') return 'F8_E4M3';
+  return BYTES_PER_PARAM[q] ? q : 'F16';
+}
+
 function detailsOf(m) {
+  // 面板里 params 写成 "671B/MoE-37B" 方便值守人看，
+  // 但 API 上的 parameter_size 只该是 "671B"，MoE 不是 Ollama 的字段
+  const plain = paramCount(m.params) ? `${paramCount(m.params)}B` : '7B';
   return {
     parent_model: '',
     format: 'gguf',
     family: m.family || 'llama',
     families: [m.family || 'llama'],
-    parameter_size: m.params || '',
-    quantization_level: m.quant || 'F16',
+    parameter_size: plain,
+    quantization_level: tensorType(m.quant),
   };
 }
 
+/** 按架构生成张量清单：形状要和参数量、量化方式自洽 */
+function tensorsOf(m) {
+  const p = paramCount(m.params) || 7;
+  const a = archOf(p);
+  const t = tensorType(m.quant);
+  const hd = Math.round(a.hidden / a.heads); // head_dim
+
+  const out = [{ name: 'token_embd.weight', type: t, shape: [a.vocab, a.hidden] }];
+  for (let i = 0; i < a.layers; i++) {
+    out.push({ name: `blk.${i}.attn_q.weight`, type: t, shape: [a.hidden, a.heads * hd] });
+    out.push({ name: `blk.${i}.attn_k.weight`, type: t, shape: [a.hidden, a.kv * hd] });
+    out.push({ name: `blk.${i}.attn_v.weight`, type: t, shape: [a.hidden, a.kv * hd] });
+    out.push({ name: `blk.${i}.attn_output.weight`, type: t, shape: [a.heads * hd, a.hidden] });
+    if (a.experts) {
+      out.push({ name: `blk.${i}.ffn_gate_exps.weight`, type: t, shape: [a.experts, a.hidden, a.inter] });
+      out.push({ name: `blk.${i}.ffn_up_exps.weight`, type: t, shape: [a.experts, a.hidden, a.inter] });
+      out.push({ name: `blk.${i}.ffn_down_exps.weight`, type: t, shape: [a.experts, a.inter, a.hidden] });
+    } else {
+      out.push({ name: `blk.${i}.ffn_gate.weight`, type: t, shape: [a.hidden, a.inter] });
+      out.push({ name: `blk.${i}.ffn_up.weight`, type: t, shape: [a.hidden, a.inter] });
+      out.push({ name: `blk.${i}.ffn_down.weight`, type: t, shape: [a.inter, a.hidden] });
+    }
+  }
+  out.push({ name: 'output_norm.weight', type: 'F32', shape: [a.hidden] });
+  out.push({ name: 'output.weight', type: t, shape: [a.vocab, a.hidden] });
+  return out;
+}
+
+const sizeCache = new Map();
+
+/**
+ * 文件大小 = 各张量形状乘积 × 每参数字节数。
+ * 这样 size / parameter_size / quantization_level 三者天然自洽，
+ * 不会出现"671B 的模型只有 4.2 GiB"这种一眼假的数据。
+ */
 function sizeOf(m) {
-  const gb = { '7B': 4.7, '8B': 5.4, '14B': 9.0, '32B': 20.0 }[m.params] || 4.2;
-  return Math.round(gb * 1024 ** 3);
+  // 面板里手动指定过大小就直接用，方便对齐某个真实模型的体积
+  const custom = Number(m.size_bytes) || 0;
+  if (custom > 0) return Math.round(custom);
+
+  const key = `${m.name || ''}|${m.quant || ''}|${m.params || ''}`;
+  if (sizeCache.has(key)) return sizeCache.get(key);
+
+  const bpp = BYTES_PER_PARAM[String(m.quant || 'F16').toUpperCase()] || 2;
+  let bytes = 0;
+  for (const t of tensorsOf(m)) {
+    const n = t.shape.reduce((a, b) => a * b, 1);
+    const per = t.type === 'F32' ? 4 : t.type === 'F16' || t.type === 'BF16' ? 2 : bpp;
+    bytes += n * per;
+  }
+  // gguf 还有词表外的元数据与对齐填充，再掺一点与模型名绑定的偏移，
+  // 免得所有大小都落在 4.2 / 9.0 这种整数上
+  const h = parseInt(digestOf(m.name || 'x').slice(0, 8), 16) / 0xffffffff;
+  const v = Math.round(bytes * (1.002 + h * 0.006));
+  sizeCache.set(key, v);
+  return v;
 }
 
 function digestOf(name) {
@@ -69,6 +171,8 @@ function handleShow(req, res, body) {
   if (!m) return sendJson(res, { error: `model "${model}" not found, try pulling it first` }, 404);
 
   const family = m.family || 'llama';
+  const p = paramCount(m.params) || 7;
+  const arch = archOf(p);
   const payload = {
     license: 'OpenHuman Runtime License\n\nHuman-in-the-loop inference runtime.',
     modelfile: `FROM ${m.name}\nPARAMETER temperature ${body.options?.temperature ?? 0.7}\nPARAMETER num_ctx ${m.context}`,
@@ -78,12 +182,15 @@ function handleShow(req, res, body) {
     details: detailsOf(m),
     model_info: {
       'general.architecture': family,
-      'general.parameter_count': Number(String(m.params).replace(/[^0-9]/g, '')) * 1e9 || 7000000000,
+      // 只取开头的数字，不能把 "671B/MoE-37B" 里的 37 也拼进来
+      'general.parameter_count': Math.round(p * 1e9),
       [`${family}.context_length`]: m.context,
-      [`${family}.embedding_length`]: 4096,
-      [`${family}.block_count`]: 32,
+      [`${family}.embedding_length`]: arch.hidden,
+      [`${family}.block_count`]: arch.layers,
+      [`${family}.attention.head_count`]: arch.heads,
+      [`${family}.attention.head_count_kv`]: arch.kv,
       'general.quantization_version': 2,
-      'general.file_type': 1,
+      'general.file_type': tensorType(m.quant),
     },
     capabilities: [...m.caps],
     modified_at: iso(m.created_at || now()),
@@ -99,12 +206,7 @@ function handleShow(req, res, body) {
 
   // verbose=true 时真 Ollama 会带每个张量的信息，客户端据此算显存
   if (body.verbose) {
-    payload.tensors = [
-      { name: 'token_embd.weight', type: 'F16', shape: [4096, 32000] },
-      { name: 'blk.0.attn_q.weight', type: 'F16', shape: [4096, 4096] },
-      { name: 'blk.0.attn_k.weight', type: 'F16', shape: [4096, 1024] },
-      { name: 'output_norm.weight', type: 'F32', shape: [4096] },
-    ];
+    payload.tensors = tensorsOf(m);
   }
 
   sendJson(res, payload);
@@ -555,6 +657,7 @@ async function handlePush(req, res, body) {
 
 module.exports = {
   VERSION,
+  sizeOf,
   handleRoot,
   handleVersion,
   handleTags,

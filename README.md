@@ -182,6 +182,14 @@ msg = client.messages.create(
 
 > 早期版本生成的 `sk-oh-...` 密钥继续有效，不会因为格式变化失效。
 
+### 模型元数据
+
+`/api/tags`、`/api/ps`、`/api/show` 里的 `size`、`parameter_size`、`quantization_level`、`block_count`、`embedding_length` 和 `tensors` 是**互相对齐**的，不会出现"671B 的模型只有 4.2 GB"这种一眼假的数据。
+
+`size` 默认按 `参数量 × 量化位数` 推算（张量形状也是同一套架构生成的，合计能对上声明参数量）。想对齐某个真实模型的体积，可以在面板「模型」页的**文件大小 GB** 里直接指定，留空恢复自动推算。
+
+面板只改大小不会动 `params` / `quant` / `family`——这几项从接口改。
+
 **两种鉴权模式**：
 
 - `optional`（默认）：没带 key 或 key 认不出时按匿名放行 —— 否则 Ollama 这类不发 key 的客户端根本连不上；已知但被禁用/过期/超配额的 key 仍然会被拒

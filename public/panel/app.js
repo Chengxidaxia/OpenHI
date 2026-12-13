@@ -1124,7 +1124,9 @@ async function renderModelList() {
       (m) => `
     <div class="model-row ${editingModel === m.name ? 'sel' : ''} ${m.enabled ? '' : 'off'}" data-name="${esc(m.name)}">
       <span class="mr-name">${esc(m.name)}</span>
-      <span class="mr-meta">${esc(m.family)} · ${num(m.context)} · ×${m.rate_mult}</span>
+      <span class="mr-meta">${esc(m.family)} · ${num(m.context)} · ×${m.rate_mult}${
+        m.size ? ' · ' + (m.size / 1e9).toFixed(1) + ' GB' + (m.size_bytes ? '（指定）' : '') : ''
+      }</span>
     </div>`
     )
     .join('');
@@ -1141,6 +1143,8 @@ function editModel(m) {
   $('#mDisplay').value = m ? m.display || '' : '';
   $('#mContext').value = m ? m.context : 32768;
   $('#mRate').value = m ? m.rate_mult : 1;
+  // 自定义大小按 GB 回显；没设过就留空，表示按参数量自动推算
+  $('#mSize').value = m && m.size_bytes ? (m.size_bytes / 1e9).toFixed(2) : '';
   $('#mPersona').value = m ? m.persona || '' : '';
   const caps = m ? m.caps || [] : ['completion'];
   $$('#mCaps input').forEach((c) => (c.checked = caps.includes(c.value)));
@@ -1157,6 +1161,7 @@ async function saveModel() {
       display: $('#mDisplay').value.trim() || name,
       context: Number($('#mContext').value) || 32768,
       rate_mult: Number($('#mRate').value) || 1,
+      size_gb: Number($('#mSize').value) || 0,
       persona: $('#mPersona').value,
       caps: caps.length ? caps : ['completion'],
       enabled: true,

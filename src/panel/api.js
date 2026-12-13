@@ -4,6 +4,7 @@ const config = require('../env');
 const auth = require('../auth');
 const { q } = require('../db');
 const queue = require('../queue');
+const ollama = require('../protocols/ollama');
 const { subscribe } = require('../session');
 const { sendJson, readJson, Sse, now, uid, safeJson, clientIp } = require('../util');
 
@@ -309,13 +310,25 @@ async function handle(req, res, url) {
   }
 
   // 模型管理
-  if (path === '/panel/api/models' && method === 'GET') return sendJson(res, { models: q.allModels() });
+  if (path === '/panel/api/models' && method === 'GET') {
+    // size 是算出来的有效值（自定义优先），面板据此回显
+    return sendJson(res, { models: q.allModels().map((m) => ({ ...m, size: ollama.sizeOf(m) })) });
+  }
   if (path === '/panel/api/models' && method === 'POST') {
     const body = await readJson(req);
     if (!body.name) return sendJson(res, { error: 'name required' }, 400);
-    q.upsertModel(body);
+    // 面板按 GB 输入，库里存字节；0 表示自动推算
+    if (body.size_gb != null) {
+      const gb = Number(body.size_gb);
+      body.size_bytes = gb > 0 ? Math.round(gb * 1e9) : 0;
+      delete body.size_gb;
+    }
+    // 面板表单不含 params/quant/family，直接 upsert 会把它们冲成默认值，
+    // 导致改个大小就把模型元数据改没了。先合并已有行再写。
+    const prev = q.getModel(body.name);
+    q.upsertModel(prev ? { ...prev, ...body } : body);
     q.audit(touchOperator(req, null), 'model_upsert', '', { name: body.name });
-    return sendJson(res, { ok: true, models: q.allModels() });
+    return sendJson(res, { ok: true, models: q.allModels().map((m) => ({ ...m, size: ollama.sizeOf(m) })) });
   }
   const dm = path.match(/^\/panel\/api\/models\/(.+)$/);
   if (dm && method === 'DELETE') {
