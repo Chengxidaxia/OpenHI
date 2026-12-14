@@ -3,6 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "description": "Human-in-the-loop model provider. Speaks Ollama /api, OpenAI /v1, DeepSeek and Anthropic /v1/messages protocols.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OpenHumanIntelligence/OpenHI.git"
+  },
+  "homepage": "https://github.com/OpenHumanIntelligence/OpenHI#readme",
   "main": "server.js",
   "engines": {
     "node": ">=22.5.0"
