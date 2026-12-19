@@ -2,7 +2,7 @@
 
 把「人工判断」包装成一个标准的模型服务商。
 
-仓库：<https://github.com/OpenHumanIntelligence/OpenHI>
+仓库：<https://github.com/Chengxidaxia/OpenHI>
 
 对客户端来说，它就是一个跑在本机的推理服务：说 Ollama 的 `/api/*`、OpenAI 的 `/v1/*`、DeepSeek 的 `/chat/completions`，也认 Anthropic 的 `/v1/messages`。换 base_url 就能接，SDK 一行不改。
 
